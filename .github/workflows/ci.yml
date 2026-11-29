@@ -80,7 +80,7 @@ jobs:
           test "$(grep -c ' AS runner$' "$file")" = 1
           printf '%s\n' '' 'FROM runner AS test' 'ENV HOME=/home/agent' 'WORKDIR /src/runner' 'RUN python -m pytest -q -n auto' >> "$file"
       - name: Build runner image and run its tests
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ runner.temp }}/runner-ci.Dockerfile

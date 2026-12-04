@@ -25,6 +25,7 @@ NO_CSRF_CHECK = ("/api/internal/", "/api/public/", preview.PREFIX + "/", preview
 # What the preview origin serves: previews, and how one gets in (a token from PlainBoard, a share's password).
 PREVIEW_HOST_PATHS = (preview.PREFIX + "/", preview.BASE_PREFIX + "/", "/api/public/preview/")
 OWN_SOCKETS = re.compile(r"^/api/(projects/\d+/(ws|browser)|runners/connect)$")
+MCP_OAUTH_PATHS = {"/mcp/oauth/token", "/mcp/oauth/register", "/mcp/oauth/revoke"}
 IMPORT_PATH = "/api/projects/import"
 HSTS = (b"strict-transport-security", b"max-age=31536000")
 
@@ -80,6 +81,11 @@ def secure_cookies(conn: HTTPConnection) -> bool:
     return is_https(conn)
 
 
+def browser_navigation(conn: HTTPConnection) -> bool:
+    return (conn.scope["method"] == "GET" and conn.headers.get("sec-fetch-mode") == "navigate"
+            and "text/html" in conn.headers.get("accept", "").lower())
+
+
 def origin_ok(headers: Headers, *extra: str) -> bool:
     """A browser's request (a socket, a form) comes from a page of PlainBoard itself, or of an origin
     that was allowed. Without Origin and Referer it is no browser's: nothing to check."""
@@ -95,6 +101,10 @@ def origin_ok(headers: Headers, *extra: str) -> bool:
 
 def _body_limit(path: str) -> int:
     config = get_config()
+    if path == "/mcp/oauth/register":
+        return 16 * 1024
+    if path in MCP_OAUTH_PATHS:
+        return 64 * 1024
     return (config.max_import_mb if path == IMPORT_PATH else config.max_upload_mb * 10 + 1) * 1024 * 1024
 
 
@@ -127,7 +137,7 @@ class Guard:
             )
             await response(scope, receive, send)
             return
-        if scope["method"] not in SAFE_METHODS and not path.startswith(NO_CSRF_CHECK) and not origin_ok(conn.headers):
+        if scope["method"] not in SAFE_METHODS and path not in MCP_OAUTH_PATHS and not path.startswith(NO_CSRF_CHECK) and not origin_ok(conn.headers):
             await JSONResponse({"detail": "This request came from a page of another site."}, status_code=403)(scope, receive, send)
             return
 

@@ -8,6 +8,7 @@ import {
   CalendarClock,
   FolderKanban,
   GitMerge,
+  Inbox,
   LayoutDashboard,
   Lightbulb,
   MessageSquare,
@@ -37,6 +38,7 @@ import {
   useMe,
   useMeta,
   useProjects,
+  useSignalCounts,
 } from "../../api/queries";
 import type { Agent, Project } from "../../api/types";
 import { Button, EmptyState, IconButton, Spinner } from "../../components/ui";
@@ -67,6 +69,7 @@ import { seedChat } from "../../lib/drafts";
 // Rarely used views and dialogs load on first use (own chunks), keeping the first load small.
 const BrowserView = lazy(() => import("../browser/BrowserView").then((m) => ({ default: m.BrowserView })));
 const NotesView = lazy(() => import("../notes/NotesView").then((m) => ({ default: m.NotesView })));
+const SignalsView = lazy(() => import("../signals/SignalsView").then((m) => ({ default: m.SignalsView })));
 const ProjectWizard = lazy(() => import("../onboarding/ProjectWizard").then((m) => ({ default: m.ProjectWizard })));
 const ProjectSettings = lazy(() => import("../projects/ProjectSettings").then((m) => ({ default: m.ProjectSettings })));
 const ActionsView = lazy(() => import("../actions/ActionsView").then((m) => ({ default: m.ActionsView })));
@@ -85,6 +88,7 @@ export type View =
   | "chat"
   | "team"
   | "notes"
+  | "signals"
   | "docs"
   | "schedules"
   | "actions"
@@ -102,6 +106,7 @@ const VIEWS: { id: View; icon: (cls: string) => ReactNode }[] = [
   { id: "dashboards", icon: (c) => <LayoutDashboard className={c} /> },
   { id: "team", icon: (c) => <Users className={c} /> },
   { id: "notes", icon: (c) => <NotebookPen className={c} /> },
+  { id: "signals", icon: (c) => <Inbox className={c} /> },
   { id: "docs", icon: (c) => <BookOpen className={c} /> },
   { id: "schedules", icon: (c) => <CalendarClock className={c} /> },
   { id: "actions", icon: (c) => <Zap className={c} /> },
@@ -115,7 +120,7 @@ const MAIN: View[] = ["board", "chat", "ideas", "flow", "dashboards", "team"];
 /** On phones the tabs have room for four views and the search: the team moves to the "…" menu. */
 const PHONE_MAIN: View[] = ["board", "chat", "ideas", "flow"];
 /** The rest: in the "…" menu at the project name and in the palette (Ctrl+K). */
-const RARE: View[] = ["notes", "docs", "schedules", "actions", "browser", "stats", "project"];
+const RARE: View[] = ["notes", "signals", "docs", "schedules", "actions", "browser", "stats", "project"];
 
 export function Shell() {
   const { t } = useTranslation();
@@ -398,6 +403,9 @@ function ProjectWorkspace({
     [agents.data],
   );
   const previews = useActivePreviews(project.id, agents.data ?? NO_AGENTS);
+  // Signals waiting in the inbox: a small number at its menu entry, nothing while it is empty.
+  const signalCounts = useSignalCounts(project.id);
+  const signalCount = Object.values(signalCounts.data ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
   const api: ShellApi = useMemo(
     () => ({
       project,
@@ -464,6 +472,7 @@ function ProjectWorkspace({
     label: t(`nav.${id}`),
     icon: VIEWS.find((v) => v.id === id)!.icon,
     marked: marked(id),
+    count: id === "signals" ? signalCount : undefined,
   });
   const reachable = views.map((v) => v.id);
   const rare = [...(isDesktop ? [] : MAIN.filter((id) => !PHONE_MAIN.includes(id))), ...RARE].filter((id) => reachable.includes(id));
@@ -655,6 +664,7 @@ function ProjectWorkspace({
                 {view === "team" && <TeamView />}
                 {view === "ideas" && <IdeasView focus={ideaRequest} />}
                 {view === "notes" && <NotesView key={noteRequest.n} initial={noteRequest.id} />}
+                {view === "signals" && <SignalsView />}
                 {view === "docs" && <DocsView focus={docRequest} />}
                 {view === "schedules" && <SchedulesView />}
                 {view === "actions" && <ActionsView />}

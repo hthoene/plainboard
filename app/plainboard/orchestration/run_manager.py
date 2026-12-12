@@ -88,6 +88,7 @@ from ..services import search as search_service
 from ..services import accounts as account_service
 from ..services import limits as limits_service
 from ..services import settings as settings_service
+from ..services import signals as signal_service
 from ..services.errors import NotFound, ServiceError, WaitEnded
 from ..services.util import truncate
 from ..tools import registry
@@ -1938,6 +1939,7 @@ class RunManager:
                     prompts.capacity_line(capacity),
                     prompts.team_todos_line(todo_counts),
                     prompts.ideas_line(await idea_service.count_open(s, project.id)),
+                    prompts.signals_line(*await signal_service.turn_counts(s, project.id)),
                     timing_service.waiting_line(await timing_service.cached_overview(s, project.id, 24)),
                     prompts.language_note(project.language),
                 )

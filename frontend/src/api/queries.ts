@@ -16,6 +16,7 @@ import type {
   McpServer,
   Meta,
   Note,
+  SignalPage,
   OwnNote,
   Project,
   Repository,
@@ -69,6 +70,7 @@ export const qk = {
   flow: (pid: number) => ["flow", pid] as const,
   assignments: (pid: number) => ["assignments", pid] as const,
   notes: (pid: number) => ["notes", pid] as const,
+  signals: (pid: number) => ["signals", pid] as const,
   schedules: (pid: number) => ["schedules", pid] as const,
   actions: (pid: number) => ["actions", pid] as const,
   dashboards: (pid: number) => ["dashboards", pid] as const,
@@ -189,6 +191,9 @@ export const useAssignments = (pid: number) =>
   useQuery({ queryKey: qk.assignments(pid), queryFn: () => api.get<Assignment[]>(`/projects/${pid}/assignments?limit=100`) });
 export const useNotes = (pid: number) =>
   useQuery({ queryKey: qk.notes(pid), queryFn: () => api.get<Note[]>(`/projects/${pid}/notes`) });
+/** How many signals are in the inbox, per severity: for the menu's counter. */
+export const useSignalCounts = (pid: number) =>
+  useQuery({ queryKey: [...qk.signals(pid), "count"], queryFn: () => api.get<SignalPage["counts"]>(`/projects/${pid}/signals/count`) });
 export const useSchedules = (pid: number) =>
   useQuery({ queryKey: qk.schedules(pid), queryFn: () => api.get<Schedule[]>(`/projects/${pid}/schedules`) });
 export const useActions = (pid: number) =>

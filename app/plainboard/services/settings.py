@@ -88,6 +88,7 @@ SETTINGS: dict[str, SettingDef] = {
     "cleanup_servers_last": SettingDef(None, managed=True),  # servers the memory cleanup stopped last
     # Everything is paused (services/pause.py): who did it, since when, and which members that switched off.
     "pause": SettingDef(None, managed=True),
+    "public_origin": SettingDef("", managed=True),  # where people open PlainBoard (seen in the inbox): the address scripts send signals to
 }
 
 

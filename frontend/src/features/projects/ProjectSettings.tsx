@@ -55,6 +55,7 @@ export function ProjectSettings({ onOpenTeam, onDeleted }: { onOpenTeam: () => v
     review_days: project.review_days,
     attachment_retention_days: project.attachment_retention_days ?? null,
     attachment_retention_min_mb: project.attachment_retention_min_mb ?? null,
+    signal_retention_days: project.signal_retention_days ?? 30,
     ask_provider: project.ask_provider ?? "",
     ask_model: project.ask_model ?? "",
     ask_effort: project.ask_effort ?? "",
@@ -573,6 +574,23 @@ export function ProjectSettings({ onOpenTeam, onDeleted }: { onOpenTeam: () => v
         </div>
       ),
     },
+    {
+      id: "signals",
+      label: t("signals.settings.label"),
+      description: t("signals.settings.description"),
+      content: (
+        <div className="space-y-4">
+          <ApiKeyEditor path={`/projects/${project.id}/signal-keys`} revokePath={`/projects/${project.id}/signal-keys`} placeholder={t("signals.settings.keyLabel")} />
+          <Field label={t("signals.settings.example")} hint={t("signals.settings.exampleHint")}>
+            <pre className="scroll-thin overflow-x-auto rounded-sm bg-sunk p-3 font-mono text-xs whitespace-pre">{signalExample(window.location.origin)}</pre>
+          </Field>
+          <Field label={t("signals.settings.retention")} hint={t("signals.settings.retentionHint")}>
+            <Input type="number" min={0} max={3650} className="w-28" value={form.signal_retention_days} onChange={(e) => set({ signal_retention_days: days(e.target.value, 3650) })} />
+          </Field>
+          <SaveRow dirty={dirty("signal_retention_days")} onSave={() => save("signal_retention_days")} />
+        </div>
+      ),
+    },
     { id: "tools", label: t("tools.title"), description: t("tools.subtitle"), content: <ToolsView embedded /> },
     { id: "runner", label: t("projectRunner.title"), description: t("projectRunner.description"), content: <ProjectRunnerEditor projectId={project.id} isOwner={isOwner} /> },
     { id: "move", label: t("move.label"), description: t("move.description"), content: <ExportProject project={project} /> },
@@ -637,4 +655,16 @@ export function ProjectSettings({ onOpenTeam, onDeleted }: { onOpenTeam: () => v
       <SettingsLayout label={t("projectSettings.title")} sections={sections} current={current} onChange={setCurrent} />
     </div>
   );
+}
+
+/** How a script sends a signal, ready to copy: sending never breaks or hangs the job it runs in. */
+function signalExample(origin: string) {
+  return [
+    "curl -sS --max-time 10 --retry 2 --retry-delay 5 \\",
+    '  -H "Authorization: Bearer $PLAINBOARD_SIGNAL_KEY" \\',
+    '  -F title="Nightly comparison: 3 deviations" -F severity=warn \\',
+    "  -F category=comparison -F dedupe_key=nightly-comparison \\",
+    '  -F "text=<summary.md" -F file=@report.log \\',
+    `  ${origin}/api/v1/signals >/dev/null || true`,
+  ].join("\n");
 }

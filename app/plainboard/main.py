@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import accounts, actions, auth, dashboards, browser, chat, docs, docs_api, docs_public, ideas, internal, knowledge, mcp_server, preview, projects, public, questions, repositories, runners, secrets, system, tasks, todos, tokens, users, ws
+from .api import accounts, actions, auth, dashboards, browser, chat, docs, docs_api, docs_public, ideas, internal, knowledge, mcp_server, preview, projects, public, questions, repositories, runners, secrets, signals, system, tasks, todos, tokens, users, ws
 from .api.deps import authorize
 from .api.guard import Guard
 from .config import get_config
@@ -28,6 +28,7 @@ from .orchestration.update_watcher import UpdateWatcher
 from .orchestration.scheduler import Scheduler
 from .orchestration.search_indexer import SearchIndexer
 from .orchestration.limit_pause import LimitPauseWatcher
+from .orchestration.signals import SignalWatcher
 from .orchestration.standstill import StandstillWatcher
 from .models import utcnow
 from .security import init_security
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI):
     app.state.landing = landing
     tidy = app.state.tidy = BranchTidy(sessionmaker(), runs, config.tidy_interval_seconds)
     standstill = app.state.standstill = StandstillWatcher(sessionmaker(), runs, config.standstill_interval_seconds)
+    signal_watcher = app.state.signals = SignalWatcher(sessionmaker(), runs, config.signal_interval_seconds)
     limits_watcher = LimitsWatcher(runs, config.limits_interval_seconds)
     limit_pause = app.state.limit_pause = LimitPauseWatcher(sessionmaker(), runs, config.limit_pause_interval_seconds)
     updates = app.state.updates = UpdateWatcher(sessionmaker(), runner, config.update_interval_seconds)
@@ -72,6 +74,7 @@ async def lifespan(app: FastAPI):
     landing.start()
     tidy.start()
     standstill.start()
+    signal_watcher.start()
     limits_watcher.start()
     limit_pause.start()
     updates.start()
@@ -91,6 +94,7 @@ async def lifespan(app: FastAPI):
         await updates.stop()
         await limit_pause.stop()
         await limits_watcher.stop()
+        await signal_watcher.stop()
         await standstill.stop()
         await tidy.stop()
         await landing.stop()
@@ -104,7 +108,7 @@ async def lifespan(app: FastAPI):
 
 
 # Every route of these is checked against its rule in services/access.py before it runs.
-API_MODULES = (auth, system, accounts, actions, dashboards, users, tokens, projects, public, docs_public, docs_api, repositories, runners, secrets, tasks, todos, chat, questions, ideas, docs, knowledge, internal)
+API_MODULES = (auth, system, accounts, actions, dashboards, users, tokens, projects, public, docs_public, docs_api, repositories, runners, secrets, signals, tasks, todos, chat, questions, ideas, docs, knowledge, internal)
 
 
 def create_app() -> FastAPI:

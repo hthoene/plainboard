@@ -554,6 +554,7 @@ class ProjectUpdate(BaseModel):
     review_days: int | None = Field(default=None, ge=0, le=365)
     attachment_retention_days: int | None = Field(default=None, ge=0, le=3650)  # files of done tickets; 0: never deleted; null: the PlainBoard default
     attachment_retention_min_mb: int | None = Field(default=None, ge=0, le=100000)  # only files from this size; 0: all; null: the default
+    signal_retention_days: int | None = Field(default=None, ge=0, le=3650)  # signals nobody handled; 0: never deleted
     ask_provider: str | None = Field(default=None, max_length=50)  # questions: "" the default again
     ask_model: str | None = Field(default=None, max_length=100)
     ask_effort: str | None = Field(default=None, max_length=20)
@@ -596,6 +597,7 @@ class ProjectOut(ORM):
     review_days: int = 3
     attachment_retention_days: int | None = None  # None: follows the PlainBoard default (settings)
     attachment_retention_min_mb: int | None = None
+    signal_retention_days: int = 30
     ask_provider: str = ""
     ask_model: str = ""
     ask_effort: str = ""
@@ -984,6 +986,61 @@ class AttachmentOut(ORM):
     created_at: UTCDateTime
     purged_at: UTCDateTime | None = None  # its file was deleted by the project's retention; the entry stays
     purged_after_days: int | None = None
+
+
+class SignalOut(ORM):
+    id: int
+    source: str
+    category: str
+    title: str
+    severity: str
+    dedupe_key: str | None
+    count: int
+    status: str
+    created_at: UTCDateTime
+    last_at: UTCDateTime
+    files: int = 0
+
+
+class SignalPage(BaseModel):
+    items: list[SignalOut]
+    total: int
+    counts: dict[str, int]  # the whole inbox per severity
+    categories: list[str]
+    sources: list[str]
+
+
+class SignalDetail(SignalOut):
+    body: str
+    attachments: list[AttachmentOut]
+
+
+class SignalTicketIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    title: str = Field(default="", max_length=300)
+    ticket_number: int | None = None  # add them to this ticket instead
+
+
+class SignalIdsIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class SignalKeyIn(BaseModel):
+    label: str = Field(default="", max_length=200)
+    expires_at: datetime | None = None
+
+
+class SignalKeyOut(ORM):
+    """In the shape of ``ApiKey`` (the UI's key list): ``label`` is the key's name."""
+
+    id: int
+    label: str
+    hint: str
+    created_by: str = ""
+    created_at: UTCDateTime
+    expires_at: UTCDateTime | None = None
+    last_used_at: UTCDateTime | None = None
+    key: str | None = None
 
 
 class RetentionCount(BaseModel):

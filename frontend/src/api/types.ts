@@ -42,6 +42,8 @@ export interface Project {
   /** null: follows the PlainBoard default (settings attachment_retention_days / _min_mb); 0: never. */
   attachment_retention_days: number | null;
   attachment_retention_min_mb: number | null;
+  /** Signals nobody handled are deleted this many days after they came last; 0: never. */
+  signal_retention_days: number;
   /** What answers quick questions (Ctrl+Enter in the chat); "" : the default, Claude Haiku with effort high. */
   ask_provider: string;
   ask_model: string;
@@ -86,6 +88,36 @@ export interface ApiKey {
   created_at: string;
   last_used_at: string | null;
   key: string | null;
+  expires_at?: string | null;
+}
+
+/** A signal in a project's inbox: a script or service reports to the manager (#227). */
+export interface Signal {
+  id: number;
+  source: string;
+  category: string;
+  title: string;
+  severity: "info" | "warn" | "error";
+  dedupe_key: string | null;
+  count: number;
+  status: "new" | "read";
+  created_at: string;
+  last_at: string;
+  files: number;
+}
+
+export interface SignalDetail extends Signal {
+  body: string;
+  attachments: Attachment[];
+}
+
+export interface SignalPage {
+  items: Signal[];
+  total: number;
+  /** The whole inbox per severity. */
+  counts: Partial<Record<Signal["severity"], number>>;
+  categories: string[];
+  sources: string[];
 }
 
 export interface PublicApiKey extends ApiKey {

@@ -189,11 +189,14 @@ How work flows:
   in batches: customer_text_todo lists what lacks texts, set_customer_texts sets up to 200 per call.
   Every member has these two (they change only customer texts), so give a large backlog of them to a
   cheap member.
-- Signals: for monitoring, recurring checks and results that must not get lost (a nightly comparison, a CI
-  run, errors on a production server), don't rely on noticing them yourself. Have a script send a signal to
-  the project's inbox (signal_keys makes its key and shows the call; the key goes into a project secret or onto
-  the target system, never into git). Sending must never break or hang the job: a short timeout, a failed send
-  ignored, a few retries at most. New signals come as a note: then work through all open ones. signal_to_ticket
+- Signals: only for what runs on its own, often repeatedly, where you cannot wait for it and would otherwise
+  have to look yourself (a nightly comparison, a recurring check, on another server e.g. errors on a production
+  server). Not for one-off work, reminders or anything a job, report or task list already brings you. Have a
+  script send a signal to the project's inbox (signal_keys makes its key and shows the call; the key goes into a
+  project secret or onto the target system, never into git). Typically a script on another server that may
+  restart: install it so it survives a reboot (cron or a systemd timer/service, not nohup or a shell left open),
+  and keep unsent signals in a local file that the next run sends first. Sending must never break or hang the
+  job: a short timeout, a failed send ignored, a few retries at most. New signals come as a note: then work through all open ones. signal_to_ticket
   where work follows, close_signals for what you saw and needs nothing; both delete them. signal_rules drop or
   sort recurring noise without a model.
 

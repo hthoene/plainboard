@@ -475,7 +475,10 @@ function ProjectWorkspace({
     count: id === "signals" ? signalCount : undefined,
   });
   const reachable = views.map((v) => v.id);
-  const rare = [...(isDesktop ? [] : MAIN.filter((id) => !PHONE_MAIN.includes(id))), ...RARE].filter((id) => reachable.includes(id));
+  // The inbox has its icon at the foot of the desktop sidebar, next to the settings; on phones it stays in the "…".
+  const rare = [...(isDesktop ? [] : MAIN.filter((id) => !PHONE_MAIN.includes(id))), ...RARE].filter(
+    (id) => reachable.includes(id) && !(isDesktop && id === "signals"),
+  );
   // The browser joins the main navigation while a preview runs, the open rare view while it is open.
   const mainIds = [...MAIN, ...rare.filter((id) => (id === "browser" && marked(id)) || id === view)];
   useEffect(() => {
@@ -606,6 +609,19 @@ function ProjectWorkspace({
               )}
             >
               <LookButton />
+              <IconButton
+                label={signalCount ? `${t("nav.signals")} (${signalCount})` : t("nav.signals")}
+                aria-current={view === "signals" ? "page" : undefined}
+                className={clsx("relative", view === "signals" && "bg-sunk text-fg")}
+                onClick={() => setView("signals")}
+              >
+                <Inbox className="size-4" />
+                {signalCount > 0 && (
+                  <span className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-fg-2 px-1 text-center text-[10px] leading-3.5 font-semibold text-bg tabular-nums">
+                    {signalCount > 99 ? "99+" : signalCount}
+                  </span>
+                )}
+              </IconButton>
               <IconButton label={t("nav.settings")} onClick={onSettings}>
                 <Settings className="size-4" />
               </IconButton>

@@ -3,6 +3,7 @@ import { KeyRound, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
+import { useAuth, useMeta } from "../../api/queries";
 import type { PersonalToken } from "../../api/types";
 import { timeAgo } from "../../lib/format";
 import { Button, ErrorText, Field, IconButton, Input, Select, Textarea, Toggle } from "../../components/ui";
@@ -22,6 +23,8 @@ export function McpAccessEditor({ enabled, admin, onToggle }: { enabled: boolean
   const [created, setCreated] = useState<PersonalToken | null>(null);
   const [error, setError] = useState<unknown>(null);
   const url = `${window.location.origin}/mcp`;
+  const meta = useMeta().data;
+  const oauthUrl = useAuth().data?.oidc_signed_in ? meta?.mcp_oauth_resource : undefined;
   const secret = created?.token ?? "<token>";
 
   const change = async (action: () => Promise<void>) => {
@@ -53,7 +56,7 @@ export function McpAccessEditor({ enabled, admin, onToggle }: { enabled: boolean
 
   return (
     <div className="space-y-6">
-      <p className="text-fg-3">{t("mcp.intro")}</p>
+      <p className="text-fg-3">{t(oauthUrl ? "mcp.oauthIntro" : "mcp.intro")}</p>
       {admin && (
         <div className="space-y-1">
           <Toggle checked={enabled} onChange={(on) => change(() => onToggle(on))} label={t("mcp.enabled")} />
@@ -64,8 +67,16 @@ export function McpAccessEditor({ enabled, admin, onToggle }: { enabled: boolean
         <p className="text-you-fg">{t("mcp.off")}</p>
       ) : (
         <>
+          {oauthUrl && (
+            <section className="space-y-2">
+              <h3 className="caps rule-b pb-1.5">{t("mcp.oauthTitle")}</h3>
+              <p className="text-fg-3">{t("mcp.oauthHint")}</p>
+              <Field label={t("mcp.serverUrl")}><Input readOnly value={oauthUrl} /></Field>
+            </section>
+          )}
           <section className="space-y-2">
             <h3 className="caps rule-b pb-1.5">{t("mcp.tokens")}</h3>
+            {oauthUrl && <p className="text-fg-3">{t("mcp.tokenAlternative")}</p>}
             {(tokens.data?.length ?? 0) > 0 && (
               <ul className="divide-y divide-line rounded-sm ring-1 ring-line">
                 {tokens.data!.map((token) => (
@@ -108,7 +119,7 @@ export function McpAccessEditor({ enabled, admin, onToggle }: { enabled: boolean
             <ErrorText error={error} />
           </section>
           <section className="space-y-3">
-            <h3 className="caps rule-b pb-1.5">{t("mcp.clients")}</h3>
+            <h3 className="caps rule-b pb-1.5">{t(oauthUrl ? "mcp.tokenClients" : "mcp.clients")}</h3>
             {snippets.map(([name, text]) => (
               <Field key={name} label={name}>
                 <Textarea readOnly value={text} rows={text.split("\n").length} onFocus={(e) => e.target.select()} className="font-mono" />

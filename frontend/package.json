@@ -32,7 +32,7 @@
     "mermaid": "^12.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-i18next": "^17.1.9",
+    "react-i18next": "^18.0.4",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1"
   },

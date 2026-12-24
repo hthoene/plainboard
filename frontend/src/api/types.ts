@@ -2161,4 +2161,16 @@ export interface SupportRequest {
   finished_at: string | null;
   model?: string;
   cost_usd?: number;
+  /** What came with the question, to show only; `question` does not name them. */
+  files: SupportRequestFile[];
+}
+
+export interface SupportRequestFile {
+  /** From strangers: plain text, never a link. */
+  name: string;
+  size: number;
+  /** Empty when refused. */
+  kind: "text" | "image" | "";
+  /** Why it was not taken; empty: it was. */
+  refused: string;
 }

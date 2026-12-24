@@ -3270,11 +3270,21 @@ class SupportRequestOut(BaseModel):
     finished_at: UTCDateTime | None = None
 
 
+class SupportRequestFile(BaseModel):
+    """A file that came with a question, to show only: nobody opens it here."""
+
+    name: str
+    size: int
+    kind: str = ""  # text | image; empty when refused
+    refused: str = ""  # why it was not taken (services/support_files.REASONS)
+
+
 class SupportRequestRow(SupportRequestOut):
-    """For people of the project: what it cost and on which model."""
+    """For people of the project: what it cost and on which model, and the files that came with it (not named in ``question``)."""
 
     model: str = ""
     cost_usd: float = 0.0
+    files: list[SupportRequestFile] = []
 
 
 class SupportMessagesOut(BaseModel):

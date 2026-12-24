@@ -27,7 +27,7 @@
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
     "clsx": "^2.1.1",
-    "i18next": "^26.5.11",
+    "i18next": "^27.2.16",
     "lucide-react": "^1.91.0",
     "mermaid": "^12.4.1",
     "react": "^19.3.1",

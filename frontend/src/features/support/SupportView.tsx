@@ -13,6 +13,7 @@ import { formatCost, timeAgo } from "../../lib/format";
 import { useStored } from "../../lib/hooks";
 import { ModelSelect } from "../team/AgentEditor";
 import { useShell } from "../layout/shell-context";
+import { FilesForm, RequestFiles } from "./SupportFiles";
 
 const PERMISSIONS: (keyof SupportPermissions)[] = ["code", "tickets", "search", "notes", "ask_manager"];
 const PROVIDER = "claude_code";
@@ -209,6 +210,7 @@ function SupportAgentPage({
     { id: "general", label: t("support.section.general"), description: t("support.section.generalHint"), content: <GeneralForm agent={agent} onSave={patch} onDelete={remove} /> },
     { id: "notes", label: t("support.section.notes"), description: t("support.section.notesHint"), content: <NotesForm agent={agent} onSave={patch} /> },
     { id: "permissions", label: t("support.section.permissions"), description: t("support.section.permissionsHint"), content: <PermissionsForm agent={agent} onSave={patch} /> },
+    { id: "files", label: t("support.section.files"), description: t("support.section.filesHint"), content: <FilesForm agent={agent} onSave={patch} /> },
     {
       id: "access",
       label: t("support.section.access"),
@@ -235,7 +237,7 @@ function SupportAgentPage({
   );
 }
 
-type Save = (body: Partial<SupportAgent>) => Promise<void>;
+export type Save = (body: Partial<SupportAgent>) => Promise<void>;
 
 function GeneralForm({ agent, onSave, onDelete }: { agent: SupportAgent; onSave: Save; onDelete: () => Promise<void> }) {
   const { t } = useTranslation();
@@ -561,7 +563,8 @@ function Requests({ agent }: { agent: SupportAgent }) {
             <summary className="grid cursor-pointer list-none grid-cols-[9px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 py-2.5 hover:bg-sunk">
               <span className={clsx("mk", MARK[r.status])} aria-hidden />
               <span className="min-w-0">
-                <span className="line-clamp-2 font-medium group-open:line-clamp-none">{r.question}</span>
+                {r.question && <span className="line-clamp-2 font-medium group-open:line-clamp-none">{r.question}</span>}
+                <RequestFiles files={r.files} />
                 <span className="block text-fg-3">
                   {t(`support.status.${r.status}`)}
                   {r.status === "working" && r.activity ? ` · ${r.activity}` : ""}

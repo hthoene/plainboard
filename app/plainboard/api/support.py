@@ -245,4 +245,6 @@ async def revoke_key(project_id: int, agent_id: int, session: Session) -> None:
 @router.get("/projects/{project_id}/support-agents/{agent_id}/requests", response_model=list[SupportRequestRow])
 async def list_requests(project_id: int, agent_id: int, session: Session, runs: Runs, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)) -> list[SupportRequestRow]:
     agent = await support_service.get(session, project_id, agent_id)
-    return [support_service.row_out(await runs.support.current(session, r)) for r in await support_service.requests(session, agent, limit, offset)]
+    rows = [await runs.support.current(session, r) for r in await support_service.requests(session, agent, limit, offset)]
+    files = await support_files.of_requests(session, [r.id for r in rows])
+    return [support_service.row_out(r, files.get(r.id, [])) for r in rows]

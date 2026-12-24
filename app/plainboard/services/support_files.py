@@ -34,7 +34,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_config
-from ..models import SupportAgent, SupportFile, utcnow
+from ..models import SupportAgent, SupportFile, SupportMessage, utcnow
 from ..schemas import SupportFileOut, SupportFileRefused, SupportLimitsOut
 from .errors import NotFound, ServiceError
 
@@ -358,6 +358,23 @@ def mark(row: SupportFile) -> str:
 
 def marks(rows: Sequence[SupportFile]) -> str:
     return " ".join(mark(r) for r in rows)
+
+
+def without_marks(text: str, rows: Sequence[SupportFile]) -> str:
+    """For people, who see the files listed next to the question."""
+    for row in rows:
+        text = re.sub(r"[ \n]*" + re.escape(mark(row)), "", text)
+    return text.strip()
+
+
+async def of_requests(session: AsyncSession, ids: Sequence[int]) -> dict[int, list[SupportFile]]:
+    """The files of each question: its own, or those of the messages its turn got."""
+    asked = func.coalesce(SupportFile.request_id, SupportMessage.request_id)
+    q = select(asked, SupportFile).outerjoin(SupportMessage, SupportFile.message_id == SupportMessage.id).where(asked.in_(ids)).order_by(SupportFile.id)
+    found: dict[int, list[SupportFile]] = {}
+    for request_id, row in (await session.execute(q)).all():
+        found.setdefault(request_id, []).append(row)
+    return found
 
 
 async def short_ones(rows: Sequence[SupportFile]) -> str:

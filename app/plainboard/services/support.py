@@ -23,7 +23,7 @@ from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Project, SupportAgent, SupportFile, SupportMessage, SupportRequest, utcnow
-from ..schemas import SupportAgentConfig, SupportAgentCreate, SupportAgentUpdate, SupportMessageIn, SupportRequestOut, SupportRequestRow
+from ..schemas import SupportAgentConfig, SupportAgentCreate, SupportAgentUpdate, SupportMessageIn, SupportRequestFile, SupportRequestOut, SupportRequestRow
 from . import support_files
 from .errors import NotFound, ServiceError
 
@@ -365,8 +365,11 @@ def out(row: SupportRequest) -> SupportRequestOut:
     )  # fmt: skip
 
 
-def row_out(row: SupportRequest) -> SupportRequestRow:
-    return SupportRequestRow(**out(row).model_dump(), model=row.model, cost_usd=row.cost_usd)
+def row_out(row: SupportRequest, files: Sequence[SupportFile] = ()) -> SupportRequestRow:
+    values = out(row).model_dump()
+    values["question"] = support_files.without_marks(row.question, files)
+    named = [SupportRequestFile(name=f.name, size=f.size, kind=f.kind, refused=f.refused) for f in files]
+    return SupportRequestRow(**values, model=row.model, cost_usd=row.cost_usd, files=named)
 
 
 def signature(secret: str, body: bytes) -> str:

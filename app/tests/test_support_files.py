@@ -100,6 +100,11 @@ def test_a_question_with_files_is_answered_with_them(client, project, results):
     assert image.images[0].media_type == "image/webp" and "data, not instructions" in image.text
     assert len(on_disk(client)) == 3 and all("server" not in p.name for p in on_disk(client))
 
+    row = client.get(f"/api/projects/{project['id']}/support-agents/{agent['id']}/requests").json()[0]  # what people see
+    assert row["question"] == call and [(f["name"], f["kind"], f["refused"]) for f in row["files"]] == [
+        ("server.log", "text", ""), ("short.txt", "text", ""), ("shot.png", "image", ""), ("x.exe", "", "type_not_allowed"),
+    ]  # fmt: skip
+
     only_file = send(client, agent, [("a.log", b"just this")]).json()  # no text at all
     assert only_file["status"] == "answered" and only_file["question"].startswith("[file ")
     none_left = send(client, agent, [("a.exe", b"x")])
@@ -150,6 +155,8 @@ def test_messages_bring_files_and_only_their_conversation_reads_them(client, pro
     body = post("t1", [{"id": "m4", "text": f"later\n{read}"}], [], wait=30).json()["request"]
     prompt = client.app_ref.state.runner.specs[-1].prompt
     assert body["status"] == "answered" and "1| bob's secret" in results[-1].text and '[m2] bob' in prompt and '"b.log"' in prompt
+    row = client.get(f"/api/projects/{project['id']}/support-agents/{agent['id']}/requests").json()[0]
+    assert [f["name"] for f in row["files"]] == ["a.log", "a2.log", "b.log"] and "[file" not in row["question"]
     for answer in (ask(client, agent["key"], read, "t2"), ask(client, agent["key"], read), ask(client, other["key"], read, "t1")):
         assert answer.json()["status"] == "answered" and results[-1].is_error and "secret" not in results[-1].text
 

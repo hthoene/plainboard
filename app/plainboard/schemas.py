@@ -3091,6 +3091,12 @@ class PublicDashboard(BaseModel):
 # --- support agents (#253, services/support.py) ---------------------------------------------
 
 
+SUPPORT_JEV_WARNING = (
+    "With Jev AI, every message for this agent, the last ones of its conversation and excerpts of text files are sent to DefAPI and TypeSafe AI, "
+    "a third party, to be checked. Author names and ids stay here."
+)
+
+
 class SupportPermissions(BaseModel):
     """What a support agent may look at; all off by default. Only people of the project set them."""
 
@@ -3131,6 +3137,13 @@ class SupportAgentUpdate(SupportAgentConfig):
     max_file_mb: int | None = Field(default=None, ge=1, le=20)
     max_files: int | None = Field(default=None, ge=1, le=10)  # per message
     files_storage_mb: int | None = Field(default=None, ge=10, le=2000)  # all its files together; past it the oldest go
+    # The check of messages before a turn (#319): off, own model, Jev AI (its key: PUT .../check-key).
+    check_mode: Literal["", "model", "jev"] | None = None
+    check_model: str | None = Field(default=None, max_length=100)  # "": the provider's small one; with jev it checks the images
+    check_threshold: float | None = Field(default=None, gt=0, le=1)  # confidence from which a message is refused
+    check_fail_open: bool | None = None  # the check failed: answer anyway (else check_failed)
+    check_purpose: str | None = Field(default=None, max_length=1000)  # what the agent is there for
+    check_refusal: str | None = Field(default=None, max_length=500)  # shown on refusal; "": a sentence in the asker's language
     webhook_url: str | None = Field(default=None, max_length=500)
 
 
@@ -3162,6 +3175,14 @@ class SupportAgentOut(ORM):
     max_file_mb: int = 5
     max_files: int = 5
     files_storage_mb: int = 200
+    check_mode: str = ""
+    check_model: str = ""
+    check_threshold: float = 0.7
+    check_fail_open: bool = False
+    check_purpose: str = ""
+    check_refusal: str = ""
+    check_key_set: bool = False  # its Jev AI key (DefAPI), write-only
+    check_warning: str = ""  # with Jev, every message goes to a third party: shown beside the choice
     webhook_url: str
     webhook_secret: str
     key_hint: str | None = None
@@ -3180,10 +3201,18 @@ class SupportAgentOut(ORM):
         values["model"] = data.model or None
         values["key_hint"] = data.key_hint if data.key_hash else None
         values["permissions"] = data.permissions or {}
+        values["check_key_set"] = bool(data.check_key_enc)
+        values["check_warning"] = SUPPORT_JEV_WARNING
         return values
 
 
 class SupportKeyOut(BaseModel):
+    key: str
+
+
+class SupportCheckKey(BaseModel):
+    """A support agent's Jev AI key; "" removes it. No limits here: an error of theirs would show it."""
+
     key: str
 
 
@@ -3257,9 +3286,18 @@ class SupportLimitsOut(BaseModel):
     max_request_bytes: int  # a multipart call in all
 
 
+class SupportAlsoRefused(BaseModel):
+    """A further message for an answer that its check kept out of the turn (#319), beside the one ``reply_to`` names."""
+
+    message_id: str = ""
+    status: str  # refused | check_failed
+    category: str = ""
+    text: str = ""  # to show its author
+
+
 class SupportRequestOut(BaseModel):
     id: str
-    status: str  # queued | working | asking_manager | answered | no_reply | failed | cancelled
+    status: str  # queued | working | asking_manager | answered | no_reply | failed | cancelled; with a check also refused | check_failed
     activity: str = ""
     question: str
     answer: str = ""
@@ -3268,6 +3306,9 @@ class SupportRequestOut(BaseModel):
     reply_to: str = ""  # the message (its id) the answer refers to: the bot replies to it
     created_at: UTCDateTime
     finished_at: UTCDateTime | None = None
+    checked: str = ""  # its check (#319): "" none | complete | partial (files only in part) | failed
+    category: str = ""  # refused: why (services/support_check.CATEGORIES)
+    also_refused: list[SupportAlsoRefused] = []  # of a batch: their authors must be told too
 
 
 class SupportRequestFile(BaseModel):
@@ -3283,8 +3324,48 @@ class SupportRequestRow(SupportRequestOut):
     """For people of the project: what it cost and on which model, and the files that came with it (not named in ``question``)."""
 
     model: str = ""
-    cost_usd: float = 0.0
+    cost_usd: float = 0.0  # of the turn alone
     files: list[SupportRequestFile] = []
+    confidence: float = 0.0  # of the refusal
+    check_model: str = ""
+    check_cost_usd: float = 0.0
+    check_error: str = ""  # why the check failed
+    check_note: str = ""  # what was not checked completely
+
+
+class SupportRefusedRow(BaseModel):
+    """A message the check kept out (#319), for people: was it a wrong refusal?"""
+
+    id: str
+    at: UTCDateTime
+    status: str  # refused | check_failed
+    category: str = ""
+    confidence: float = 0.0
+    error: str = ""
+    text: str
+    author: str = ""
+    conversation: str = ""
+    message_id: str = ""
+    asked: bool = True  # false: only read along, so nobody was told
+    files: list[SupportRequestFile] = []
+
+
+class SupportRefusedOut(BaseModel):
+    items: list[SupportRefusedRow]
+    total: int
+
+
+class SupportCheckStats(BaseModel):
+    """The check's numbers of the last ``days`` days, as far as ``keep_days`` reaches."""
+
+    days: int
+    checked: int  # requests that were checked
+    refused: int  # messages
+    failed: int  # messages the check could not decide on, refused therefore
+    let_through: int  # ... or answered anyway (check_fail_open)
+    categories: dict[str, int]  # of the refused, the most frequent first
+    cost_usd: float
+    keep_days: int
 
 
 class SupportMessagesOut(BaseModel):

@@ -657,6 +657,53 @@ scaled down, archives are never unpacked. The agent treats them as data, reads o
 nobody can open them through a link. They are deleted with their messages (after the agent's days to keep), and with the
 agent or the project.
 
+## Checking questions to support agents
+
+Anyone who can write to your bot starts turns of the support agent. Under **Support** you can have every message checked
+first, per agent and off by default. A message that only wants to misuse the bot is refused: it starts no turn, and the
+agent never gets to see it, not later in the conversation either. The manager cannot change these settings.
+
+| Setting | Default | |
+|---|---|---|
+| Check (`check_mode`) | off | `model`: a small model of your accounts (`check_model`). `jev`: Jev AI with a DefAPI key of its own |
+| Threshold (`check_threshold`) | 0.7 | how sure the check must be to refuse |
+| Answer when the check fails (`check_fail_open`) | no | otherwise the asker is told to try again |
+| What it is there for (`check_purpose`) | empty | one or two sentences; they help to tell misuse from real questions |
+| Text on refusal (`check_refusal`) | empty | empty: a short sentence in the asker's language |
+
+Refused are attempts to steer the agent (`jailbreak`), to get at others' data (`data_extraction`), `abuse`, `hate`,
+`sexual`, `violence`, `spam`, and using it as a free general AI (`general_ai`: homework, whole programs to order). Short,
+naive, badly written or angry questions pass. The last messages of the conversation go along, so "and on Windows?" passes.
+
+**Jev AI is a third party.** Every message for this agent, the last ones of its conversation and excerpts of text files
+are then sent to DefAPI and TypeSafe AI. Author names, message and conversation ids are not sent, and names of the
+conversation's people and Discord ids are cut out of the text. Images never go there: your own model checks them.
+
+**What your bot has to handle.** Before you switch the check on, teach the bot two more final statuses, in the answer to
+`requests` and `messages`, the status call and the webhook alike:
+
+```json
+{"id": "sr_...", "status": "refused", "category": "general_ai", "answer": "Sorry, I can't help with that here.",
+ "reply_to": "8", "checked": "complete", "also_refused": []}
+```
+
+- `refused` and `check_failed`: post `answer` as a reply to `reply_to`, as for `answered`. Whoever asked must notice.
+  After `check_failed` the same message may be sent again, with the same id.
+- `also_refused`, with any status: further messages of the same batch that were kept out, while the others were answered.
+  Post each `text` to its `message_id`. Entries: `{"message_id", "status", "category", "text"}`.
+- `checked`: `complete`, `partial` (long files only by their beginning, end and suspicious lines), `failed`, or empty
+  without a check.
+
+`no_reply` still means that nobody asked the agent anything. A question it will not answer gets a short sentence.
+
+Messages only read along (`"answer": false`) are checked together with the next question; a refused one is left out
+silently, as nobody asked for an answer. All messages of a turn take one check, and a refused request counts against the
+limits per minute and day like an answered one, so nobody can run up checks beyond them.
+
+A check can be wrong. Under **Support** people see how many messages were refused and why, what the checks cost, and the
+refused messages themselves, until the agent's days to keep are over. The same through the API:
+`GET /api/projects/<id>/support-agents/<agent>/check-stats?days=30` and `.../refused?days=30&category=&status=`.
+
 ## MCP server: PlainBoard in your own AI client
 
 PlainBoard is an MCP server itself, so you can work with it from Claude Desktop, Claude Code, Cursor or

@@ -101,7 +101,7 @@ TABLES: tuple[Table, ...] = (
     Table("issue_report_comments", ("report_id", "issue_reports"), {"report_id": "issue_reports"}),
     Table("link_questions", refs={"source_id": "issue_sources", "peer_id": "link_questions", "task_id": "tasks"}, reset={"news": ""}),  # #294
     Table("link_question_messages", ("question_id", "link_questions"), {"question_id": "link_questions"}),
-    Table("support_agents"),  # #253: with its key (only its hash), unless this installation has that key already
+    Table("support_agents", sealed=("check_key_enc",)),  # #253: with its key (only its hash), unless this installation has that key already
     Table("attachments", refs={"task_id": "tasks", "uploaded_by_agent_id": "agents", "doc_site_id": "doc_sites", "signal_id": "signals", "issue_id": "issues", "issue_comment_id": "issue_comments"}, late={"idea_id": "ideas"}),
     Table("comments", ("task_id", "tasks"), {"task_id": "tasks", "author_agent_id": "agents"}),
     Table("decisions", refs={"task_id": "tasks", "requested_by_agent_id": "agents"}, lists={"attachment_ids": "attachments"}),

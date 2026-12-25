@@ -601,7 +601,10 @@ async def provider_models(name: str, credentials: Credentials) -> list[str]:
 @app.post("/complete", response_model=CompletionResult)
 async def complete(spec: CompletionSpec) -> CompletionResult:
     try:
-        return await get_provider(spec.provider).complete(spec)
+        provider = get_provider(spec.provider)
+        if spec.images and not provider.sees_images:
+            raise ValueError(f"{spec.provider} takes no images in a completion")
+        return await provider.complete(spec)
     except Exception as exc:
         raise HTTPException(502, str(exc)[:2000]) from exc
 

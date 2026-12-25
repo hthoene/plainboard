@@ -234,8 +234,16 @@ BRIEFING = {
   curl -X POST <PlainBoard URL>/api/v1/support/requests -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \\
     -d '{"question": "How do I install it?", "conversation": "discord-123", "wait": 30}'
   curl "<PlainBoard URL>/api/v1/support/requests/<id>?wait=30" -H "Authorization: Bearer <key>"
-  Status: queued, working, asking_manager, answered (answer), no_reply (only_relevant on: not for it, the bot posts
-  nothing), failed (error), cancelled; POST .../<id>/cancel stops one.
+  Status: queued, working, asking_manager, answered (answer), no_reply (only_relevant on: nobody asked it anything, the
+  bot posts nothing; a question it won't answer gets one short sentence as answer), failed (error), cancelled; POST
+  .../<id>/cancel stops one.
+  Check: people can have each message checked before a turn (off by default, own model or Jev AI, under Support). Only
+  then two more final statuses exist: refused (category: jailbreak, data_extraction, abuse, hate, sexual, violence, spam,
+  general_ai, other) and check_failed (ask again later). Before it is switched on, the bot must handle both like answered:
+  post answer, a sentence for the asker in their language, as a reply to reply_to; never stay silent. With any status it
+  also posts the text of each entry in also_refused ([{message_id, status, category, text}]: others of the same batch) to
+  its message_id. checked says complete, partial (long files only in part) or failed. A check_failed message may be sent
+  again with the same id. Refused messages never reach the agent; people read them under Support.
   A busy chat: POST /api/v1/support/messages {"conversation": "thread-1", "messages": [{"id", "author", "at", "text"}],
   "answer": true} takes up to 100 messages at once; "answer": false only reads them along (no turn). Messages within
   batch_seconds (default 5) make one turn, so do those that come while one runs; the answer's reply_to names the message

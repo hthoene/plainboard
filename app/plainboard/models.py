@@ -378,6 +378,14 @@ class SupportAgent(Timestamps, Base):
     max_file_mb: Mapped[int] = mapped_column(Integer, default=5)
     max_files: Mapped[int] = mapped_column(Integer, default=5)  # per message
     files_storage_mb: Mapped[int] = mapped_column(Integer, default=200)  # all its files together; past it the oldest go
+    # The check of messages before a turn (#319, services/support_check.py): "" off, "model", "jev"; set by people of the project only.
+    check_mode: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    check_model: Mapped[str] = mapped_column(String(100), default="", server_default="")  # "": the small one; with jev for images
+    check_threshold: Mapped[float] = mapped_column(Float, default=0.7, server_default="0.7")
+    check_fail_open: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # answer when it fails
+    check_key_enc: Mapped[str | None] = mapped_column(Text)  # write-only: Jev AI through DefAPI
+    check_purpose: Mapped[str] = mapped_column(Text, default="", server_default="")  # what the agent is there for, for the check
+    check_refusal: Mapped[str] = mapped_column(Text, default="", server_default="")  # shown on refusal; "": a sentence in the asker's language
     webhook_url: Mapped[str] = mapped_column(String(500), default="")
     webhook_secret: Mapped[str] = mapped_column(String(64))
     key_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
@@ -409,6 +417,15 @@ class SupportRequest(Timestamps, Base):
     reply_to: Mapped[str] = mapped_column(String(100), default="")  # the message (its id outside) the answer refers to
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Its check (#319): "" none, "complete", "partial" (files read in part), "failed".
+    checked: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    category: Mapped[str] = mapped_column(String(40), default="", server_default="")  # why it was refused
+    confidence: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    check_error: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    check_note: Mapped[str] = mapped_column(String(500), default="", server_default="")  # what was not checked completely
+    check_model: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    check_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    also_refused: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, server_default="[]")  # schemas.SupportAlsoRefused
 
 
 class SupportMessage(Base):
@@ -426,6 +443,11 @@ class SupportMessage(Base):
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)  # when it was written (the platform's time)
     request_id: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    asked: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # sent for an answer, not only read along
+    checked: Mapped[str] = mapped_column(String(20), default="", server_default="")  # services/support_check: "" not yet, passed, unchecked, refused, failed
+    category: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    confidence: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    check_error: Mapped[str] = mapped_column(String(300), default="", server_default="")
     files: Mapped[list[SupportFile]] = relationship(lazy="selectin", order_by="SupportFile.id", passive_deletes=True)
 
 

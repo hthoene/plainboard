@@ -544,6 +544,8 @@ const MARK: Record<SupportRequest["status"], string> = {
   asking_manager: "mk-run",
   answered: "mk-done",
   no_reply: "",
+  refused: "",
+  check_failed: "mk-you",
   failed: "mk-you",
   cancelled: "",
 };

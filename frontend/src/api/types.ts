@@ -2134,6 +2134,21 @@ export interface SupportAgent {
   max_files: number;
   /** All its files together, 10-2000; when full, files older than an hour go. */
   files_storage_mb: number;
+  /** Checks each message before a turn: off, a small model of the project, Jev AI. */
+  check_mode: "" | "model" | "jev";
+  /** "": the small one. With Jev it checks the images. */
+  check_model: string;
+  /** Confidence from which a message is refused, above 0 up to 1. */
+  check_threshold: number;
+  /** The check failed: answer anyway. */
+  check_fail_open: boolean;
+  /** What the agent is there for, for the check; up to 1000 characters. */
+  check_purpose: string;
+  /** Shown on refusal, up to 500 characters; "": a sentence in the asker's language. */
+  check_refusal: string;
+  /** Its Jev AI key, write-only: PUT .../check-key {key}, "" removes it; answers with the agent. */
+  check_key_set: boolean;
+  check_warning: string;
   webhook_url: string;
   webhook_secret: string;
   /** The key's last 4 characters; null: no key. */
@@ -2144,7 +2159,7 @@ export interface SupportAgent {
   updated_at: string;
 }
 
-export type SupportRequestStatus = "queued" | "working" | "asking_manager" | "answered" | "no_reply" | "failed" | "cancelled";
+export type SupportRequestStatus = "queued" | "working" | "asking_manager" | "answered" | "no_reply" | "refused" | "check_failed" | "failed" | "cancelled";
 
 /** One question to a support agent and its answer. */
 export interface SupportRequest {
@@ -2159,7 +2174,20 @@ export interface SupportRequest {
   reply_to: string;
   created_at: string;
   finished_at: string | null;
+  /** Its check; "": none. partial: files only in part. */
+  checked: "" | "complete" | "partial" | "failed";
+  /** Why it was refused. */
+  category: string;
+  /** Further messages of its batch that the check kept out. */
+  also_refused: { message_id: string; status: "refused" | "check_failed"; category: string; text: string }[];
+  confidence: number;
+  check_model: string;
+  check_cost_usd: number;
+  check_error: string;
+  /** What was not checked completely. */
+  check_note: string;
   model?: string;
+  /** Of the turn, without its check. */
   cost_usd?: number;
   /** What came with the question, to show only; `question` does not name them. */
   files: SupportRequestFile[];
@@ -2173,4 +2201,42 @@ export interface SupportRequestFile {
   kind: "text" | "image" | "";
   /** Why it was not taken; empty: it was. */
   refused: string;
+}
+
+/** GET .../support-agents/{id}/refused?days=30&status=&category=&limit=50&offset=0: {items, total}, the newest first. */
+export interface SupportRefused {
+  items: SupportRefusedMessage[];
+  total: number;
+}
+
+export interface SupportRefusedMessage {
+  id: string;
+  at: string;
+  status: "refused" | "check_failed";
+  category: string;
+  confidence: number;
+  /** Why the check failed. */
+  error: string;
+  /** From strangers: plain text. */
+  text: string;
+  author: string;
+  conversation: string;
+  message_id: string;
+  /** false: only read along, so nobody was told. */
+  asked: boolean;
+  files: SupportRequestFile[];
+}
+
+/** GET .../support-agents/{id}/check-stats?days=30 */
+export interface SupportCheckStats {
+  days: number;
+  /** Requests that were checked; the next three count messages. */
+  checked: number;
+  refused: number;
+  failed: number;
+  /** The check failed, answered anyway. */
+  let_through: number;
+  categories: Record<string, number>;
+  cost_usd: number;
+  keep_days: number;
 }

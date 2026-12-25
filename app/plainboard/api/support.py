@@ -14,6 +14,8 @@ From outside, with a support agent's key (``Authorization: Bearer pbsa_...``), a
 - ``GET /api/v1/support/limits``: which files it takes (``SupportLimitsOut``).
 - ``GET /api/v1/support/requests/{id}?wait=``: where it stands (long polling up to ``wait`` seconds).
 - ``POST /api/v1/support/requests/{id}/cancel``.
+With the agent's check on (#319, services/support_check.py) a request may also end ``refused`` or ``check_failed``: its
+``answer`` is then what to tell the asker, ``also_refused`` names further messages of the batch the check kept out.
 401 without a valid key (checked before the body is read), 403 switched off, 429 over its limits (Retry-After).
 
 For people of the project (members; services/access.py): the agents, their permissions, limits, webhook and key.
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -37,12 +40,15 @@ from ..schemas import (
     SupportAgentUpdate,
     SupportAskForm,
     SupportAskOut,
+    SupportCheckKey,
+    SupportCheckStats,
     SupportKeyOut,
     SupportLimitsOut,
     SupportMessagesFilesOut,
     SupportMessagesForm,
     SupportMessagesIn,
     SupportMessagesOut,
+    SupportRefusedOut,
     SupportRequestIn,
     SupportRequestOut,
     SupportRequestRow,
@@ -248,3 +254,23 @@ async def list_requests(project_id: int, agent_id: int, session: Session, runs: 
     rows = [await runs.support.current(session, r) for r in await support_service.requests(session, agent, limit, offset)]
     files = await support_files.of_requests(session, [r.id for r in rows])
     return [support_service.row_out(r, files.get(r.id, [])) for r in rows]
+
+
+@router.put("/projects/{project_id}/support-agents/{agent_id}/check-key", response_model=SupportAgentOut)
+async def set_check_key(project_id: int, agent_id: int, body: SupportCheckKey, session: Session) -> SupportAgentOut:
+    agent = await support_service.get(session, project_id, agent_id)
+    return SupportAgentOut.model_validate(await support_service.set_check_key(session, agent, body.key))
+
+
+@router.get("/projects/{project_id}/support-agents/{agent_id}/check-stats", response_model=SupportCheckStats)
+async def check_stats(project_id: int, agent_id: int, session: Session, days: int = Query(default=30, ge=1, le=366)) -> SupportCheckStats:
+    return await support_service.check_stats(session, await support_service.get(session, project_id, agent_id), days)
+
+
+@router.get("/projects/{project_id}/support-agents/{agent_id}/refused", response_model=SupportRefusedOut)
+async def list_refused(
+    project_id: int, agent_id: int, session: Session, days: int = Query(default=30, ge=1, le=366), status: Literal["", "refused", "check_failed"] = "",
+    category: str = Query(default="", max_length=40), limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
+) -> SupportRefusedOut:  # fmt: skip
+    agent = await support_service.get(session, project_id, agent_id)
+    return await support_service.refused(session, agent, days=days, status=status, category=category, limit=limit, offset=offset)

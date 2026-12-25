@@ -248,6 +248,8 @@
       "asking_manager": "Asking the manager",
       "answered": "Answered",
       "no_reply": "Not answered",
+      "refused": "Refused",
+      "check_failed": "Check failed",
       "failed": "Failed",
       "cancelled": "Cancelled"
     }

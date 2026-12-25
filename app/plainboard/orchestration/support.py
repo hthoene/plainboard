@@ -16,6 +16,9 @@ come in plenty (``/api/v1/support/messages``): read along they cost no turn; tho
 makes one turn after it. So a conversation has at most one turn running and one waiting; an agent runs at most
 ``AT_ONCE`` turns, more wait.
 
+With the agent's check on (#319, support_check.py) the new messages are checked first; what it keeps out never reaches a
+turn, and a request none of whose questions passed ends ``refused`` or ``check_failed`` without one.
+
 ``ask_manager`` (tools/support.py) queues a question to the manager like ``ask_agent`` and waits for its answer;
 the request says ``asking_manager`` meanwhile. When a turn ends, a ``Run`` without its text is stored on the
 manager (trigger ``support``) for the statistics, the request holds the answer and its cost.
@@ -37,7 +40,7 @@ from plainboard_protocol import ProviderInfo, RunSpec, ToolBridgeSpec, Workspace
 from sqlalchemy import select
 
 from ..config import get_config
-from ..models import Agent, Project, Run, RunStatus, RunTrigger, SupportAgent, SupportFile, SupportRequest, utcnow
+from ..models import Agent, Project, Run, RunStatus, RunTrigger, SupportAgent, SupportFile, SupportMessage, SupportRequest, utcnow
 from ..schemas import SupportMessageIn
 from ..services import accounts as account_service
 from ..services import agents as agent_service
@@ -51,7 +54,7 @@ from ..services import support_files
 from ..services.errors import ServiceError
 from ..services.util import truncate
 from ..tools import registry
-from . import prompts, questions
+from . import prompts, questions, support_check
 
 if TYPE_CHECKING:
     from .run_manager import RunContext, RunManager
@@ -74,6 +77,7 @@ class Turn:
     name: str
     conversation: str = ""
     images: bool = False  # its model sees images
+    checks: bool = False  # its agent checks messages: only files of checked ones are read
 
 
 class Support:
@@ -87,6 +91,7 @@ class Support:
         self._due: dict[int, tuple[float, float]] = {}  # request id -> (monotonic time its turn may begin, at the latest)
         self._sooner: dict[int, asyncio.Event] = {}  # request id -> set when its due time changed
         self._slots: dict[int, asyncio.Semaphore] = {}  # support agent -> its turns at once
+        self._own: dict[int, list[int]] = {}  # request id -> the messages it was made for
         self._intake = asyncio.Lock()  # one call's files at a time are checked and stored: bounds the memory they take
 
     # --- the API's side ------------------------------------------------------------------------------------------
@@ -123,9 +128,9 @@ class Support:
         await support_service.check_messages(s, agent, len(messages))
         if uploads:
             async with self._intake:
-                stored = await support_service.store(s, agent, conversation, messages, uploads)
+                stored = await support_service.store(s, agent, conversation, messages, uploads, asked=answer)
         else:
-            stored = await support_service.store(s, agent, conversation, messages)
+            stored = await support_service.store(s, agent, conversation, messages, asked=answer)
         key = (agent.id, conversation)
         if not answer or not stored and key not in self._waiting:
             return stored, None, None
@@ -145,9 +150,11 @@ class Support:
         except ServiceError as exc:
             return stored, None, exc
         question = truncate("\n".join(support_service.line(m) for m in stored), 4000)
-        return stored, await self._new(s, agent, conversation, question, to, delay), None
+        return stored, await self._new(s, agent, conversation, question, to, delay, own=[m.id for m in stored]), None
 
-    async def _new(self, s, agent: SupportAgent, conversation: str, question: str, reply_to: str, delay: int, files: Sequence[SupportFile] = ()) -> SupportRequest:
+    async def _new(
+        self, s, agent: SupportAgent, conversation: str, question: str, reply_to: str, delay: int, files: Sequence[SupportFile] = (), own: Sequence[int] = ()
+    ) -> SupportRequest:  # fmt: skip
         request = SupportRequest(
             public_id=f"sr_{secrets.token_urlsafe(18)}", project_id=agent.project_id, support_agent_id=agent.id, conversation=conversation,
             question=question, reply_to=reply_to, status=support_service.QUEUED,
@@ -167,6 +174,7 @@ class Support:
             self._waiting[key] = request.id
             self._due[request.id] = (now + delay, now + max(delay, BATCH_AT_MOST * agent.batch_seconds))
             self._sooner[request.id] = asyncio.Event()
+            self._own[request.id] = list(own)
         self._tasks[request.id] = asyncio.create_task(self._work(request.id, agent.id, key), name=f"support-{request.id}")
         return request
 
@@ -254,7 +262,11 @@ class Support:
                     self._waiting.pop(key, None)
                     self._running[key] = request_id
                 try:
-                    spec, ctx = await self._prepare(request_id)
+                    checked = await support_check.check(self.runs, request_id, self._own.get(request_id, ()))
+                    if checked is not None and checked.status:
+                        await self._finish(request_id, None, None, error="", answer=checked.answer, status=checked.status)
+                        return
+                    spec, ctx = await self._prepare(request_id, checked)
                 except asyncio.CancelledError:
                     await asyncio.shield(self._finish(request_id, None, None, error="", cancelled=True))
                     raise
@@ -273,12 +285,13 @@ class Support:
             if key and self._running.get(key) == request_id:
                 del self._running[key]
             self._due.pop(request_id, None)
+            self._own.pop(request_id, None)
             self._sooner.pop(request_id, None)
             self._tasks.pop(request_id, None)
             self._run_ids.pop(request_id, None)
             self._tell(request_id)
 
-    async def _prepare(self, request_id: int) -> tuple[RunSpec, RunContext]:
+    async def _prepare(self, request_id: int, checked: support_check.Outcome | None = None) -> tuple[RunSpec, RunContext]:
         from .run_manager import RunContext, _features
 
         async with self.runs._sm() as s:
@@ -304,7 +317,11 @@ class Support:
             if not request.conversation:
                 short = await support_files.short_ones(await support_service.files_of(s, request.id))
             else:
-                new, left_out = await support_service.take_new(s, agent, request.conversation, request.id)
+                if checked is None:
+                    new, left_out = await support_service.take_new(s, agent, request.conversation, request.id)
+                else:
+                    q = select(SupportMessage).where(SupportMessage.id.in_(checked.messages)).order_by(SupportMessage.id)
+                    new, left_out = list((await s.scalars(q)).all()), checked.left_out
                 if new:
                     prompt = support_service.batch(new, left_out)
                     request.question = truncate(prompt, 4000)
@@ -332,7 +349,7 @@ class Support:
             shown = assistant.filter_for({**credentials.secrets, **{k: v for k in keys if (v := getattr(credentials, k, None))}})
             credentials = credentials.model_copy(update={"secrets": {}})  # nothing runs a command: the project's secrets stay home
             run_id = -1 - secrets.randbelow(2**31)
-            turn = Turn(request.id, agent.id, agent.name, request.conversation, agent.provider in support_service.IMAGE_PROVIDERS)
+            turn = Turn(request.id, agent.id, agent.name, request.conversation, agent.provider in support_service.IMAGE_PROVIDERS, bool(agent.check_mode))
             ctx = RunContext(
                 run_id=run_id, project_id=project.id, agent_id=manager.id, token=secrets.token_urlsafe(32), redact=shown,
                 account_key=account.key if account else None, tools=names, support=turn,
@@ -405,12 +422,13 @@ class Support:
             answer = ctx.redact((result.text if result is not None else "") or last_text) if not error and not cancelled else ""
             await asyncio.shield(self._finish(request_id, ctx, result, error=ctx.redact(error or ""), cancelled=cancelled, answer=answer, session_id=session_id, started=started))
 
-    async def _finish(self, request_id: int, ctx: RunContext | None, result, *, error: str, cancelled: bool = False, answer: str = "", session_id: str | None = None, started=None) -> None:
-        """Stores how it ended (and, after a turn, its run for the statistics), then calls the webhook."""
+    async def _finish(self, request_id: int, ctx: RunContext | None, result, *, error: str, cancelled: bool = False, answer: str = "", session_id: str | None = None, started=None, status: str = "") -> None:
+        """Stores how it ended (and, after a turn, its run for the statistics), then calls the webhook. ``status``: as
+        its check decided, with ``answer`` for the asker."""
         try:
             async with self.runs._sm() as s:
                 request = await s.get(SupportRequest, request_id)
-                if request is None:
+                if request is None or request.status not in support_service.ACTIVE:
                     return
                 cost = 0.0
                 if result is not None:
@@ -420,9 +438,9 @@ class Support:
                         cost = result.session_cost_usd - request.session_cost_usd if result.session_cost_usd >= request.session_cost_usd else result.session_cost_usd
                         request.session_cost_usd = result.session_cost_usd
                 agent = await s.get(SupportAgent, request.support_agent_id)
-                reply_to, answer = support_service.reply(answer)
+                reply_to, answer = support_service.reply(answer) if not status else ("", answer)
                 request.reply_to = reply_to or request.reply_to
-                request.status = support_service.CANCELLED if cancelled else support_service.FAILED if error else support_service.ANSWERED
+                request.status = support_service.CANCELLED if cancelled else support_service.FAILED if error else status or support_service.ANSWERED
                 if request.status == support_service.ANSWERED and support_service.skipped(agent, answer):
                     request.status, answer = support_service.NO_REPLY, ""
                 request.answer, request.error, request.activity = answer, truncate(error, 500) if error and not cancelled else "", ""

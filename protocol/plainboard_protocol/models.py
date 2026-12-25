@@ -162,6 +162,7 @@ class CompletionSpec(BaseModel):
     prompt: str
     credentials: Credentials
     effort: str | None = None
+    images: list[ToolImage] = Field(default_factory=list)  # shown before the prompt; runners with the "completion_images" feature, Claude only
 
 
 class CompletionResult(BaseModel):

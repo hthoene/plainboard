@@ -392,11 +392,16 @@ async def short_ones(rows: Sequence[SupportFile]) -> str:
     return "\n\n".join(parts[::-1])
 
 
-async def find(session: AsyncSession, agent_id: int, conversation: str, request_id: int, file_id: int) -> SupportFile:
-    """A file of this conversation, or of this question outside any; nothing else is ever found."""
+async def find(session: AsyncSession, agent_id: int, conversation: str, request_id: int, file_id: int, only_checked: bool = False) -> SupportFile:
+    """A file of this conversation, or of this question outside any; nothing else is ever found. Not one of a message the
+    check kept out (#319), and with ``only_checked`` none whose message it has not let in."""
+    from . import support_check
+
     own = SupportFile.request_id == request_id
     if conversation:
-        own = or_(own, SupportFile.conversation == conversation)
+        let_in = SupportMessage.checked.in_(support_check.LET_IN) if only_checked else SupportMessage.checked.not_in(support_check.KEPT_OUT)
+        mine = select(SupportMessage.id).where(SupportMessage.support_agent_id == agent_id, SupportMessage.conversation == conversation, let_in)
+        own = or_(own, SupportFile.message_id.in_(mine))
     row = await session.scalar(select(SupportFile).where(SupportFile.id == file_id, SupportFile.support_agent_id == agent_id, SupportFile.storage_name != "", own))
     if row is None or not path(row).is_file():
         raise NotFound(f"No file {file_id} in this conversation (files are deleted after a while).")

@@ -1,5 +1,5 @@
 """Support agents (#253, services/support.py): the manager names and instructs them; a support agent's turn asks the
-manager. Permissions, limits, webhook and key are set by people of the project only: no tool here touches them."""
+manager. Permissions, limits, the check, webhook and key are set by people of the project only: no tool here touches them."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ async def ask_manager(ctx: ToolContext, args: AskManagerArgs) -> str:
 async def _file(ctx: ToolContext, file_id: int):
     if (turn := ctx.run.support) is None:
         raise ToolError("Not available.")
-    row = await support_files.find(ctx.session, turn.support_agent_id, turn.conversation, turn.request_id, file_id)
+    row = await support_files.find(ctx.session, turn.support_agent_id, turn.conversation, turn.request_id, file_id, turn.checks)
     await ctx.session.commit()  # no transaction is held while reading
     return row
 
@@ -85,12 +85,13 @@ def _line(agent) -> str:
     allowed = ",".join(p for p in support_service.PERMISSIONS if (agent.permissions or {}).get(p)) or "none"
     key = "key" if agent.key_hash else "no key"
     takes = ",".join([*(agent.file_types or []), *(["images"] if agent.images else [])]) or "none"
-    return f"#{agent.id} {agent.name} [{'on' if agent.enabled else 'off'}, {key}{', only relevant' if agent.only_relevant else ''}] {agent.model or 'default model'}; may: {allowed}; files: {takes}; notes: {len(agent.notes or [])}; fresh past {agent.context_tokens} tokens or {agent.idle_minutes} min, batch {agent.batch_seconds}s"
+    check = f", check: {agent.check_mode}" if agent.check_mode else ""
+    return f"#{agent.id} {agent.name} [{'on' if agent.enabled else 'off'}, {key}{', only relevant' if agent.only_relevant else ''}{check}] {agent.model or 'default model'}; may: {allowed}; files: {takes}; notes: {len(agent.notes or [])}; fresh past {agent.context_tokens} tokens or {agent.idle_minutes} min, batch {agent.batch_seconds}s"
 
 
 @tool(
     "support_agents",
-    "Support agents answer outside questions via API (briefing support). List, create or update name, model, effort, instructions, notes, only_relevant, context limits, batching; permissions, files, rate limits and keys only people set.",
+    "Support agents answer outside questions via API (briefing support). List, create or update name, model, effort, instructions, notes, only_relevant, context limits, batching; permissions, files, the check of messages, rate limits and keys only people set.",
     SupportAgentsArgs,
     roles=(MANAGER,),
 )

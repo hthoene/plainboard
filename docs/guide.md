@@ -1063,8 +1063,8 @@ You ──chat──▶ Manager ──delegate──▶ Agent A ─┐
 - **Starting an agent anew**: the menu of a chat has two ways. *Start fresh session* drops the session, but the
   agent still gets the summary and the last messages. *Reset memory completely* helps when an agent is stuck: it
   forgets the whole conversation and starts with your next message, on request without the notes it wrote for
-  itself. The chat stays readable, with a mark where the agent starts anew; tickets, project notes and notes you
-  wrote for it stay. An assignment it still has open is given to it again. It is not possible while the agent works.
+  itself. The chat stays readable, with a mark where the agent starts anew, but the agent itself can no longer
+  look up what is above it; tickets, project notes and notes you wrote for it stay. An assignment it still has open is given to it again. It is not possible while the agent works.
 - **Coordinator toolset** for the manager: a short custom prompt instead of the full Claude Code
   prompt, plus board tools and a shell for small tasks that would cost more to delegate.
 - **Inbox instead of extra runs**: reports, job results and messages between agents are prepended to

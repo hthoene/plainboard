@@ -230,14 +230,20 @@ async def conversation_for(session: AsyncSession, agent_id: int) -> Conversation
     return conv
 
 
-async def messages(session: AsyncSession, conv: Conversation, *, before_id: int | None = None, limit: int = 60, kinds: tuple[str, ...] | None = None) -> list[Message]:
+async def messages(session: AsyncSession, conv: Conversation, *, before_id: int | None = None, after_id: int = 0, limit: int = 60, kinds: tuple[str, ...] | None = None) -> list[Message]:
     """The latest messages of a conversation, newest first."""
-    q = select(Message).where(Message.conversation_id == conv.id)
+    q = select(Message).where(Message.conversation_id == conv.id, Message.id > after_id)
     if before_id:
         q = q.where(Message.id < before_id)
     if kinds:
         q = q.where(Message.kind.in_(kinds))
     return list((await session.scalars(q.order_by(Message.id.desc()).limit(limit))).all())
+
+
+async def memory_reset_at(session: AsyncSession, conv: Conversation) -> int:
+    """The id of the marker of the latest complete memory reset (ContextManager.forget); 0: there was none."""
+    markers = await session.execute(select(Message.id, Message.meta).where(Message.conversation_id == conv.id, Message.kind == "summary").order_by(Message.id.desc()))
+    return next((id_ for id_, meta in markers if (meta or {}).get("forgotten")), 0)
 
 
 async def send_files(session: AsyncSession, agent: Agent, files: list[Attachment], *, run_id: int | None = None) -> Message:

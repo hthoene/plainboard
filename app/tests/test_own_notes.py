@@ -192,6 +192,19 @@ def test_a_memory_reset_leaves_nothing_of_the_conversation_and_notes_only_go_on_
     spec = next_turn()
     assert "Use pnpm" not in spec.system_prompt and "Answer in German" in spec.system_prompt
 
+    # Its own chat ends at the reset for the agent, also further back; others still read all of it.
+    marker = max(m["id"] for m in client.get(f"{url}/conversation").json()["messages"] if m["meta"].get("forgotten"))
+    chat(client, dev["id"], f'TOOL read_chat {{"agent": "dev", "limit": 100}}\nTOOL read_chat {{"agent": "dev", "before_id": {marker}}}')
+    wait_for(lambda: idle(client, pid))
+    gone = "Your memory was reset: earlier messages are not available."
+    recent, before = tool_results(client, dev["id"])[-2:]
+    assert recent.startswith(gone) and "SAY hi" in recent and "BANANA" not in recent and before == gone
+    manager = agents_by_slug(client, pid)["manager"]
+    chat(client, manager["id"], 'TOOL read_chat {"agent": "dev", "limit": 100}')
+    wait_for(lambda: idle(client, pid))
+    seen = tool_results(client, manager["id"])[-1]
+    assert "BANANA" in seen and not seen.startswith(gone)
+
     chat(client, dev["id"], "HOLD")
     wait_for(lambda: agents_by_slug(client, pid)["dev"]["status"] == "running")
     refused = reset()

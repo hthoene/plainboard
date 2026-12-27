@@ -374,8 +374,13 @@ async def read_chat(ctx: ToolContext, args: ReadChatArgs) -> str:
     target = await agent_service.resolve(ctx.session, ctx.project.id, args.agent)
     conv = await agent_service.conversation_for(ctx.session, target.id)
     kinds = ("text", "tool") if args.include_tools else ("text",)
-    rows = await agent_service.messages(ctx.session, conv, before_id=args.before_id, limit=args.limit, kinds=kinds)
-    return chr(10).join(f"#{m.id} {truncate(render_message(m), 1500)}" for m in reversed(rows)) or "No messages."
+    # A person had the agent forget its conversation: it cannot fetch it back.
+    reset = await agent_service.memory_reset_at(ctx.session, conv) if target.id == ctx.agent.id else 0
+    rows = await agent_service.messages(ctx.session, conv, before_id=args.before_id, after_id=reset, limit=args.limit, kinds=kinds)
+    lines = [f"#{m.id} {truncate(render_message(m), 1500)}" for m in reversed(rows)]
+    if reset and len(rows) < args.limit:
+        lines.insert(0, "Your memory was reset: earlier messages are not available.")
+    return chr(10).join(lines) or "No messages."
 
 
 @tool("list_runs", "Recent or active agent runs (who is working on what).", ListRunsArgs, roles=(MANAGER,))

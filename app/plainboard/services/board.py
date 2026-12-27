@@ -20,10 +20,12 @@ from ..config import get_config
 from ..events import bus
 from ..models import (
     ACTIVE_RUN_STATUSES,
+    COLLAB_ACTIVE,
     Agent,
     Assignment,
     AssignmentStatus,
     Attachment,
+    CollabOffer,
     Comment,
     Decision,
     DecisionStatus,
@@ -46,7 +48,7 @@ from ..models import (
     User,
     utcnow,
 )
-from ..schemas import AssignmentOut, AttachmentOut, CommentOut, CommitRefCreate, CommitRefKey, CommitRefOut, DecisionOut, PublicBoard, PublicTask, TaskCreate, TaskDetail, TaskIssue, TaskOut, TaskUpdate
+from ..schemas import AssignmentOut, AttachmentOut, CollabOut, CommentOut, CommitRefCreate, CommitRefKey, CommitRefOut, DecisionOut, PublicBoard, PublicTask, TaskCreate, TaskDetail, TaskIssue, TaskOut, TaskUpdate
 from . import customer_texts, flow_log, ticket_state
 from . import mentions as mention_service
 from .errors import NotFound, ServiceError
@@ -376,8 +378,15 @@ async def untouched(session: AsyncSession, project_id: int, statuses: tuple[str,
         *await session.scalars(select(Assignment.task_id).where(Assignment.project_id == project_id, Assignment.status.in_(OPEN_ASSIGNMENT_STATUSES))),
         *await session.scalars(select(Landing.task_id).where(Landing.project_id == project_id, Landing.status.in_(LANDING_IN_FLIGHT))),
         *(task_id for task_id, _, _ in await carried(session, project_id=project_id)),
+        *await session.scalars(for_others(project_id)),
     }
     return [t for t in tasks if t.id not in busy]
+
+
+def for_others(project_id: int):  # noqa: ANN201
+    """Tickets offered to or taken by people on GitHub (services/collab.py): the team is not pushed to start them."""
+    waits = [s for s in COLLAB_ACTIVE if s not in ("taken_over", "started")]
+    return select(CollabOffer.task_id).where(CollabOffer.project_id == project_id, CollabOffer.task_id.is_not(None), CollabOffer.state.in_(waits))
 
 
 @dataclass
@@ -419,7 +428,7 @@ async def capacity(
     team = list(await session.scalars(select(Agent).where(Agent.project_id == project_id, Agent.enabled, ~Agent.is_manager, Agent.doc_site_id.is_(None)).order_by(Agent.id)))
     active = {agent_id for agent_id, _status, project in rows if project == project_id}
     columns = (TaskStatus.TODO, TaskStatus.IN_PROGRESS, *((TaskStatus.BACKLOG,) if backlog else ()))
-    open_tickets = select(Task.id).where(Task.project_id == project_id, Task.archived_at.is_(None), Task.status.in_(columns))
+    open_tickets = select(Task.id).where(Task.project_id == project_id, Task.archived_at.is_(None), Task.status.in_(columns), Task.id.not_in(for_others(project_id)))
     return Capacity(
         limit=limit,
         busy=len(running | queued),
@@ -689,7 +698,11 @@ async def task_outs(session: AsyncSession, tasks: list[Task]) -> list[TaskOut]:
     times = await ticket_times(session, ids, OPEN_ASSIGNMENT_STATUSES)
     from .issues import issues_of_tasks
 
+    from . import collab
+
     linked = await issues_of_tasks(session, ids)
+    offers = await collab.of_tasks(session, ids)
+    releases = await collab.outs(session, list(offers.values()))
     out = []
     for task in tasks:
         item = TaskOut.model_validate(task)
@@ -706,6 +719,8 @@ async def task_outs(session: AsyncSession, tasks: list[Task]) -> list[TaskOut]:
         if found := linked.get(task.id):
             issue, source = found
             item.issue = TaskIssue(id=issue.id, title=issue.title, url=issue.url, number=issue.number, source_name=source.name, source_kind=source.kind)
+        if offer := offers.get(task.id):
+            item.collab = CollabOut(**releases[offer.id])
         out.append(item)
     return out
 
@@ -991,6 +1006,7 @@ async def agent_names(session: AsyncSession, project_id: int) -> dict[int, str]:
 async def ticket_text(session: AsyncSession, task: Task, comment_limit: int = COMMENT_PAGE, path=None, *, names: dict[int, str] | None = None) -> str:  # noqa: ANN001
     """Compact ticket description for prompts and tools. ``path``: where an attachment is (default: in the runner)."""
     from ..orchestration.prompts import ticket_brief
+    from . import collab
 
     if names is None:
         names = await agent_names(session, task.project_id)
@@ -999,7 +1015,7 @@ async def ticket_text(session: AsyncSession, task: Task, comment_limit: int = CO
     total = await count_comments(session, task.id)
     project = await session.get(Project, task.project_id)
     brief = ticket_brief(task, await list_attachments(session, task.id), comments, names, path or runner_path, decisions, comment_total=total, project=project)
-    stands = ticket_state.lines(await ticket_state.get(session, task.id))
+    stands = [*ticket_state.lines(await ticket_state.get(session, task.id)), *await collab.ticket_lines(session, task)]
     work = await work_lines(session, task, names)
     return "\n\n".join(part for part in (brief, "\n".join(stands), "\n".join(work)) if part)
 

@@ -808,6 +808,72 @@ class TaskIssue(BaseModel):
     source_kind: str
 
 
+CollabState = Literal["proposed", "publishing", "open", "taken", "taken_over", "started", "done", "rejected", "ended"]
+
+
+class CollabPull(BaseModel):
+    issue_id: int
+    number: str | None
+    url: str
+    author: str
+    state: str  # open | closed | merged
+
+
+class CollabOut(BaseModel):
+    """A ticket released for others as a GitHub issue (#326, services/collab.py)."""
+
+    id: int
+    state: CollabState
+    task_id: int | None
+    task_number: int | None
+    task_title: str  # internal
+    title: str  # public, as is body
+    body: str
+    author: str
+    decided_by: str  # the person who published, rejected, took back or ended it
+    note: str  # why it was rejected or ended
+    error: str  # what GitHub refused, with the missing right
+    issue_id: int | None  # the published issue
+    number: str | None
+    url: str
+    taker: str  # the GitHub account that has it (or did it)
+    taken_at: UTCDateTime | None
+    published_at: UTCDateTime | None
+    created_at: UTCDateTime
+    changed_at: UTCDateTime
+    pulls: list[CollabPull] = Field(default_factory=list)
+
+
+class CollabPage(BaseModel):
+    enabled: bool
+    waiting: int  # proposals a person has to decide
+    footer: str  # what PlainBoard adds below a published text
+    items: list[CollabOut]
+
+
+class CollabEdit(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    body: str | None = Field(default=None, min_length=1, max_length=60_000)
+
+
+class CollabReject(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+class CollabSettingsIn(BaseModel):
+    enabled: bool | None = None
+    source_id: int | None = None  # a GitHub source
+    publish: Literal["approval", "manager"] | None = None
+    days: int | None = Field(default=None, ge=1, le=365)
+
+
+class CollabSettingsOut(BaseModel):
+    enabled: bool
+    source_id: int | None
+    publish: str  # approval: a person releases each issue first | manager: he publishes himself
+    days: int  # without a sign of the person who has a ticket, until it is free again
+
+
 class TaskOut(ORM):
     id: int
     project_id: int
@@ -841,6 +907,7 @@ class TaskOut(ORM):
     working_since: list[UTCDateTime] = Field(default_factory=list)
     waiting_job: str | None = None  # the job its open assignments wait for while no turn works
     issue: TaskIssue | None = None  # the issue it was made of (#252)
+    collab: CollabOut | None = None  # released for others on GitHub (#326): the current release, else the last one that was done
 
 
 class StatsDay(BaseModel):

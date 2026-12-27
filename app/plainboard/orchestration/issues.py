@@ -7,7 +7,8 @@ linked tickets' status changes go to their sources; and managers hear of new iss
 their changes, #258; open issues whose ticket is done, #266) in one note per project at most every ``NOTE_EVERY``. Only new issues
 (and finished tickets' open issues) wake a manager, at most once every ``WAKE_EVERY`` (a wake-up held back comes then, if the note is
 still unread) and, for a project that reported to a linked one (#293), answers and the end of its reports; comments come with his next turn. Questions between the managers of
-linked projects (#294) go out at once, in notes of their own. Every step stands alone: a source that is down never stops the others or any other work.
+linked projects (#294) go out at once, in notes of their own. Tickets released for others (#326, services/collab.py) are followed right after the
+reading; what comes to their pull requests wakes the manager. Every step stands alone: a source that is down never stops the others or any other work.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..models import Agent, Issue, IssueEvent, IssueSource, Project, Task, utcnow
-from ..services import flow_log, issue_links, link_questions
+from ..models import Agent, CollabOffer, Issue, IssueEvent, IssueSource, Project, Task, utcnow
+from ..services import collab, flow_log, issue_links, link_questions
 from ..services import issues as issue_service
 from . import inbox
 from .run_manager import RunManager
@@ -63,7 +64,7 @@ class IssueWatcher:
     async def tick(self, now: datetime | None = None) -> int:
         """Returns how many managers got a note."""
         now = now or utcnow()
-        for step in (self._read, self._push, self._follow, self._questions):
+        for step in (self._read, self._collab, self._push, self._follow, self._questions):
             try:
                 await step(now)
             except Exception:
@@ -95,6 +96,18 @@ class IssueWatcher:
                     log.info("Issue source %s could not be read: %s", source_id, exc)
                     await issue_service.failed(s, source_id, exc, now)
 
+    async def _collab(self, now: datetime) -> None:
+        """Tickets released for others (services/collab.py): before the managers hear of what was read."""
+        async with self._sm() as s:
+            ids = await collab.pending(s)
+        for offer_id in ids:
+            async with self._sm() as s:
+                try:
+                    if (offer := await s.get(CollabOffer, offer_id)) is not None:
+                        await collab.follow(s, offer, now)
+                except Exception:
+                    log.exception("Release %s could not be followed", offer_id)
+
     async def _push(self, now: datetime) -> None:
         async with self._sm() as s:
             pending = [(event.id, source.id, event.kind) for event, _, source in await issue_service.pending_pushes(s, now)]
@@ -114,7 +127,8 @@ class IssueWatcher:
                 except Exception as exc:
                     log.info("Issue event %s could not be sent: %s", event_id, exc)
                     await issue_service.push_failed(s, event_id, exc)
-                    if kind not in issue_service.SETTLED:  # a status or closing GitHub refuses (rights, no statuses there) holds up no reply
+                    final = kind in collab.EVENTS and getattr(exc, "status", None) in collab.FINAL
+                    if kind not in issue_service.SETTLED and not final:  # a status or closing GitHub refuses (rights, no statuses there) holds up no reply
                         given_up.add(source_id)
 
     async def _follow(self, now: datetime) -> None:
@@ -159,10 +173,10 @@ class IssueWatcher:
                 if project is None or project.paused_at or project.limit_paused_at:
                     continue
                 notifications = issue_service.settings(project)["manager_notifications"]
-                if notifications == "off":
-                    await issue_service.mark_delivered(s, issues, comments, now)
-                    issues, comments = [], []
-                    if not reports:  # answers to what the manager itself reported come with his next turn
+                if notifications == "off":  # but for the pull requests of released tickets: he has to answer those
+                    await issue_service.mark_delivered(s, [i for i in issues if not issue_service.for_release(i)], [c for c in comments if not issue_service.for_release(c[1])], now)
+                    issues, comments = [i for i in issues if issue_service.for_release(i)], [c for c in comments if issue_service.for_release(c[1])]
+                    if not (reports or issues or comments):  # answers to what the manager itself reported come with his next turn
                         continue
                 if (last := self._noted.get(project_id)) and now - last < NOTE_EVERY:
                     continue  # they gather into the next bundle
@@ -173,7 +187,8 @@ class IssueWatcher:
                 tickets = {t.id: t.number for t in await s.scalars(select(Task).where(Task.id.in_(task_ids)))} if task_ids else {}
                 sources = {sid: src.name for sid, src in (await issue_service.source_names(s, project_id)).items()}
                 # new issues and open ones whose ticket is done (#266) wake him; changes of pull requests only come with his next turn
-                fresh = notifications == "wake" and (any(r.wakes for r in reports) or any((not i.task_id and not (i.pull or {}).get("news")) or (issue_service.done_notice(i) and i.state == "open") for i in issues))
+                released = any(issue_service.for_release(i) for i in [*issues, *(i for _, i in comments)])
+                fresh = released or notifications == "wake" and (any(r.wakes for r in reports) or any((not i.task_id and not (i.pull or {}).get("news")) or (issue_service.done_notice(i) and i.state == "open") for i in issues))
                 quiet = (woken := self._woken.get(project_id)) and now - woken < WAKE_EVERY
                 wake = fresh and not quiet
                 parts = [issue_service.note(issues, comments, tickets, sources), issue_links.note(reports, tickets) if reports else ""]

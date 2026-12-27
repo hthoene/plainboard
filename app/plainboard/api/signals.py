@@ -67,7 +67,7 @@ async def send_signal(request: Request, session: Session) -> JSONResponse:
 # --- the inbox, for people ---------------------------------------------------------------------------------------
 
 
-async def _note_origin(session, request: Request) -> None:  # noqa: ANN001
+async def note_origin(session, request: Request) -> None:  # noqa: ANN001
     """Where people open PlainBoard: the manager's key tool names that address for the scripts."""
     origin = _origin(request)
     if await settings_service.get(session, "public_origin") != origin:
@@ -89,7 +89,7 @@ async def list_signals(
         items=[SignalOut.model_validate(s).model_copy(update={"files": counts.get(s.id, 0)}) for s in items], total=total,
         counts=await signal_service.open_counts(session, project_id), categories=sorted(v for v, *_ in categories if v), sources=sorted(v for v, *_ in sources if v),
     )  # fmt: skip
-    await _note_origin(session, request)
+    await note_origin(session, request)
     return page
 
 

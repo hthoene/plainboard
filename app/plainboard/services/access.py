@@ -184,6 +184,8 @@ RULES: tuple[Rule, ...] = (
     _project("/issue-questions"),  # questions between the managers of linked projects (#294): its own copies, only to read
     _project("/issue-reports"),  # what it reported to them: its own copies only
     _project("/issue-settings", read=Need.MEMBER, write=Need.OWNER),  # what PlainBoard writes outside on its own (off by default)
+    _project("/collab", write=Need.MEMBER),  # tickets released for others on GitHub (#326): members decide the manager's proposals
+    _project("/collab-settings", read=Need.MEMBER, write=Need.OWNER),  # whether, where to and who publishes: as the issue settings
     _project("/github", read=Need.OWNER),  # what its own token sees on GitHub (an admin: else the installation's)
     _of("/api/agents/{agent_id}", "agent_id", Agent),
     _of("/api/agent-notes/{note_id}", "note_id", AgentNote),

@@ -1,7 +1,8 @@
 """The manager's issue tools (#252, services/issues.py): issues of outside systems, read and turned into linked
 tickets, bugs passed on to linked projects (#293, services/issue_links.py) and questions to their managers (#294, services/link_questions.py). Replying, assigning, closing and changing reply templates only where the project allows it (manager_manages);
 that switch is about the outside world, so a linked project's issues are answered and closed without it.
-Pull requests (#258) are taken over and closed like issues, never replied to or assigned."""
+Pull requests (#258) are taken over and closed like issues, never replied to or assigned; but for those of tickets
+released for others (#326, services/collab.py), which the manager offers and answers here."""
 
 from __future__ import annotations
 
@@ -10,12 +11,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ..services import board as board_service
+from ..services import collab
 from ..services import issue_links
 from ..services import issues as issue_service
 from ..services import link_questions
-from ..models import Issue, IssueReport, IssueSource
+from ..models import CollabOffer, Issue, IssueReport, IssueSource
 from ..services.util import truncate
-from .registry import LINKS, MANAGER, ToolContext, ToolError, tool
+from .registry import COLLAB, LINKS, MANAGER, ToolContext, ToolError, tool
 
 TEXT = 4000  # characters of one text shown at once, the rest by read_output
 COMMENTS = 8000  # ... of an issue's comments together, the newest first to get in
@@ -105,6 +107,10 @@ async def issue_to_ticket(ctx: ToolContext, args: IssueTicketArgs) -> str:
         ctx.session, ctx.project.id, args.issue_id, title=args.title or "", priority=args.priority, labels=args.labels, status=args.ticket_status,
         ticket_number=args.ticket_number, by_agent_id=ctx.agent.id,
     )  # fmt: skip
+    if (offer := await collab.released(ctx.session, issue)) is not None:
+        if offer.state == "taken":
+            return f"Pull request {issue.id} belongs to released ticket #{task.number} now: reply_issue may answer there. Call this again to take it over; until then the ticket stays locked for the team."
+        return f"Pull request {issue.id} taken over on #{task.number}: the team can finish it now."
     return f"{issue_service._what(issue)} {args.issue_id} linked to #{task.number}{' (made)' if args.ticket_number is None else ''}."
 
 
@@ -121,6 +127,17 @@ async def dismiss_issues(ctx: ToolContext, args: IssueIdsArgs) -> str:
 def _not_pull(issue) -> None:  # noqa: ANN001
     if issue.kind == "pull":
         raise ToolError("You never write to a pull request or its author: only the project's templates do. Take it over (issue_to_ticket) or close it (close_issue).")
+
+
+async def _release(ctx: ToolContext, issue: Issue, text: str = "") -> CollabOffer | None:
+    """The released ticket an issue or pull request belongs to while Collaborate is on: the manager may write there.
+    ``text`` is checked for private things also when it is off."""
+    offer = await collab.released(ctx.session, issue)
+    if offer is None:
+        return None
+    if text:
+        await collab.check_public(ctx.session, ctx.project, text, issue.number)
+    return offer if await collab.enabled(ctx.session, ctx.project) else None
 
 
 async def _writable(ctx: ToolContext, issue: Issue) -> None:
@@ -167,8 +184,9 @@ class ReplyIssueArgs(BaseModel):
 @tool("reply_issue", "Post a reply in an issue's source (GitHub comment, bot, linked project). Only if the project allows it (a linked project's: always).", ReplyIssueArgs, roles=(MANAGER,))
 async def reply_issue(ctx: ToolContext, args: ReplyIssueArgs) -> str:
     issue = await issue_service.get(ctx.session, ctx.project.id, args.issue_id)
-    await _writable(ctx, issue)
-    _not_pull(issue)
+    if await _release(ctx, issue, args.text) is None:
+        await _writable(ctx, issue)
+        _not_pull(issue)
     await issue_service.reply(ctx.session, issue, args.text, author=ctx.agent.name)
     await ctx.session.commit()
     source = await ctx.session.get(IssueSource, issue.source_id)
@@ -177,6 +195,7 @@ async def reply_issue(ctx: ToolContext, args: ReplyIssueArgs) -> str:
 
 class AssignIssueArgs(BaseModel):
     issue_id: int
+    login: str | None = Field(default=None, max_length=100, description="Only for a released ticket's issue: who commented there and gets the ticket")
 
 
 @tool("assign_issue", "Set PlainBoard as the issue's assignee in its source. Only if the project allows it.", AssignIssueArgs, roles=(MANAGER,))
@@ -184,6 +203,13 @@ async def assign_issue(ctx: ToolContext, args: AssignIssueArgs) -> str:
     issue = await issue_service.get(ctx.session, ctx.project.id, args.issue_id)
     if (await ctx.session.get(IssueSource, issue.source_id)).kind == issue_service.LINKED:
         raise ToolError("A linked project's issue has no assignee: make a ticket of it.")
+    if issue.kind != "pull" and (offer := await _release(ctx, issue)) is not None:
+        if not args.login:
+            raise ToolError("Name the login that gets this released ticket. PlainBoard marks the issue itself when the team starts on it.")
+        await collab.give(ctx.session, offer, args.login)
+        return f"{offer.taker} has the ticket now; the issue says so within a minute."
+    if args.login:
+        raise ToolError("login is only for the issue of a released ticket.")
     _allowed(ctx)
     _not_pull(issue)
     await issue_service.assign(ctx.session, issue, "PlainBoard")
@@ -203,6 +229,7 @@ class CloseIssueArgs(BaseModel):
 )  # fmt: skip
 async def close_issue(ctx: ToolContext, args: CloseIssueArgs) -> str:
     issue = await issue_service.get(ctx.session, ctx.project.id, args.issue_id)
+    await _release(ctx, issue, args.comment)
     await _writable(ctx, issue)
     await issue_service.close(ctx.session, issue, reason=args.reason, text=args.comment, author=ctx.agent.name, transport=ctx.runs.issue_transport())
     if issue.kind == "pull":
@@ -210,6 +237,27 @@ async def close_issue(ctx: ToolContext, args: CloseIssueArgs) -> str:
     if not args.comment.strip():
         return f"Issue {issue.id} closed ({args.reason})."
     return f"Issue {issue.id} closed ({args.reason}) with the comment.{await _answers_left(ctx, issue)}"
+
+
+class OfferTicketArgs(BaseModel):
+    ticket_number: int
+    title: str = Field(min_length=1, max_length=300, description="Public")
+    text: str = Field(min_length=1, max_length=60_000, description="Public Markdown, written for outsiders: goal, where in the code, how to tell it is done")
+
+
+@tool(
+    "offer_ticket",
+    "Offer a ticket nobody works on to people on GitHub, as a public issue with this title and text. Nothing private: no people, customers, hosts, other projects, security holes, "
+    "internal decisions or ticket numbers; never a ticket about security. Again on a proposal: replaces its text.",
+    OfferTicketArgs, roles=(MANAGER,), feature=COLLAB,
+)  # fmt: skip
+async def offer_ticket(ctx: ToolContext, args: OfferTicketArgs) -> str:
+    task = await board_service.get_task_by_number(ctx.session, ctx.project.id, args.ticket_number)
+    offer = await collab.propose(ctx.session, ctx.project, task, args.title, args.text, author=ctx.agent.name, transport=ctx.runs.issue_transport())
+    if offer.state == "proposed":
+        return f"Proposed. A person publishes or rejects it; leave #{task.number} to others until then."
+    issue = await ctx.session.get(Issue, offer.issue_id) if offer.issue_id else None
+    return f"Published{f' as {issue.url} (issue id {issue.id})' if issue else ''}. Leave #{task.number} to others for now; you hear when somebody takes it."
 
 
 class IssueTemplatesArgs(BaseModel):

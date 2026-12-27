@@ -32,7 +32,8 @@ Pull requests (#258) are read too where a GitHub source wants them (``IssueSourc
 manager hears of new ones and of their changes (merged, closed, checks passed or failing) in the same note. A person
 (``take_over``: a linked ticket, the manager told and woken) or the manager (``to_ticket``) takes one over; the manager
 closes one (without merging) like an issue. Nothing the manager writes goes to a pull request or its author: only the
-pull request templates (``pull_templates``, each off while empty) are sent.
+pull request templates (``pull_templates``, each off while empty) are sent. The one exception are the pull requests of tickets released for others (#326,
+services/collab.py).
 """
 
 from __future__ import annotations
@@ -280,6 +281,8 @@ async def update_source(
     pulls: bool | None = None, transport: httpx.AsyncBaseTransport | None = None,
 ) -> IssueSource:  # fmt: skip
     """``token``: a GitHub or Gitea source's own token, "" removes it."""
+    from . import collab
+
     if token is not None:
         if source.kind not in POLLED:
             raise ServiceError("Only a GitHub or Gitea source has a token.", 422)
@@ -288,6 +291,8 @@ async def update_source(
     if pulls is not None and pulls != source.pulls:
         if source.kind not in POLLED:
             raise ServiceError("Only a GitHub or Gitea source reads pull requests.", 422)
+        if source.collab and not pulls and collab.settings(await session.get(Project, source.project_id))["enabled"]:
+            raise ServiceError("Collaborate publishes tickets to this source and needs its pull requests: turn that off first.", 409)
         source.pulls = pulls
         if pulls and source.enabled:  # its open pull requests come with the next read
             source.sync_due_at = utcnow()
@@ -345,7 +350,11 @@ async def _remove(session: AsyncSession, issues: Sequence[Issue], source: IssueS
 async def remove(session: AsyncSession, project_id: int, issue_id: int) -> None:
     """A person removes an issue or pull request from PlainBoard (nothing is written outside). A GitHub source
     remembers it: reading brings it back only once it changes there."""
+    from . import collab
+
     issue = await get(session, project_id, issue_id)
+    if issue.kind != "pull" and (offer := await collab.released(session, issue)) is not None and offer.state != "done":
+        raise ServiceError("This issue is a released ticket: end the release instead.", 409)
     source = await session.get(IssueSource, issue.source_id)
     if source is not None and source.kind in POLLED:
         removed = {k: v for k, v in (source.removed or {}).items() if k != issue.external_id}
@@ -493,8 +502,9 @@ async def upsert_issue(session: AsyncSession, source: IssueSource, data: IssueIn
         require_attention(issue)
     elif data.pull and data.pull.get("sha") and data.pull["sha"] != (issue.pull or {}).get("sha"):
         require_attention(issue)
+    pushed = bool(not created and data.pull and data.pull.get("sha") and (issue.pull or {}).get("collab") and data.pull["sha"] != (issue.pull or {}).get("sha"))
     if data.pull and issue.kind == "pull":
-        issue.pull = {**(issue.pull or {}), **data.pull}
+        issue.pull = {**(issue.pull or {}), **data.pull, **({"pushed_at": (data.updated_at or utcnow()).isoformat()} if pushed else {})}
     if data.body or created:
         issue.body = (data.body or "")[:MAX_BODY]
     issue.state = state
@@ -508,6 +518,8 @@ async def upsert_issue(session: AsyncSession, source: IssueSource, data: IssueIn
         issue.comment_count = data.comment_count
     issue.external_updated_at = data.updated_at or utcnow()
     await session.flush()
+    if pushed:  # a released ticket's pull request (services/collab.py)
+        news(issue, "new commits")
     if not created and before != state:
         merged = bool((issue.pull or {}).get("merged")) and not merged_before
         what = "merged" if merged else "closed" if state == "closed" else "reopened"
@@ -677,7 +689,9 @@ async def menu_counts(session: AsyncSession, project_id: int) -> dict[str, int]:
         .where(Issue.project_id == project_id)
         .group_by(Issue.kind, Issue.state, Issue.seen, Issue.task_id.is_(None), Issue.attention_since.is_not(None))
     )
-    out = dict(total=0, open=0, new=0, attention=0, pull_attention=0, **await issue_links.menu_counts(session, project_id))
+    from . import collab
+
+    out = dict(total=0, open=0, new=0, attention=0, pull_attention=0, collab=await collab.waiting(session, project_id), **await issue_links.menu_counts(session, project_id))
     for kind, state, seen, unlinked, pending, n in rows:
         out["total"] += n
         if state == "open":
@@ -784,7 +798,19 @@ async def to_ticket(
 ) -> Task:  # fmt: skip
     """A new ticket of the issue (or ``ticket_number``'s), linked to it: its files show on the ticket, its later
     comments go there too. With auto replies on, the source hears that it was taken up."""
+    from . import collab
+
     issue = await get(session, project_id, issue_id)
+    if issue.kind == "pull":
+        if (offer := await collab.released(session, issue)) is not None and offer.state != "done":  # tied to a released ticket: taken over now
+            await collab.taken_over(session, offer)
+            return await board_service.get_task(session, issue.task_id)
+        if issue.task_id is None and ticket_number is not None:
+            task = await board_service.get_task_by_number(session, project_id, ticket_number)
+            offer = await collab.active(session, task.id)
+            if offer is not None and offer.state in collab.OUT and offer.source_id == issue.source_id:
+                await collab.tie(session, offer, issue, by_agent_id=by_agent_id, by=by)
+                return task
     if issue.task_id and (linked := await session.get(Task, issue.task_id)) is not None:
         raise ServiceError(f"Issue {issue.id} is already linked to ticket #{linked.number}.")
     source = await session.get(IssueSource, issue.source_id)
@@ -823,12 +849,14 @@ async def take_over(session: AsyncSession, project_id: int, issue_id: int, by: U
     id, to be woken). Nothing goes to the pull request but its "accepted" template, if one is set."""
     from ..orchestration import inbox
     from . import agents as agent_service
+    from . import collab
 
     issue = await get(session, project_id, issue_id)
     if issue.kind != "pull":
         raise ServiceError("Only a pull request is taken over; make a ticket of an issue.", 422)
     task = await session.get(Task, issue.task_id) if issue.task_id else None
-    if task is None:
+    offer = await collab.released(session, issue)
+    if task is None or offer is not None:
         task = await to_ticket(session, project_id, issue_id, status="todo", by=by)
     if get_config().runnerless:
         return task, None
@@ -840,17 +868,26 @@ async def take_over(session: AsyncSession, project_id: int, issue_id: int, by: U
     except NotFound:
         return task, None
     who = by.name if by else "The user"
+    writing = "You may answer there with reply_issue (a released ticket)." if offer and await collab.enabled(session, await session.get(Project, project_id)) else "Never write to the pull request or its author: only the project's templates do."
     await inbox.push(session, manager.id, (
         f"{who} wants pull request {source.name if source else ''} {_ref(issue)} {truncate(issue.title, 100)}{branch} taken over: ticket #{task.number}. "
-        f"Have it reviewed, finished and landed. Never write to the pull request or its author: only the project's templates do."
+        f"Have it reviewed, finished and landed. {writing}"
     ))  # fmt: skip
     return task, manager.id
 
 
 async def unlink(session: AsyncSession, project_id: int, issue_id: int) -> None:
+    from . import collab
+
     issue = await get(session, project_id, issue_id)
     if issue.task_id is None:
         return
+    if (offer := await collab.released(session, issue)) is not None:
+        if issue.kind != "pull":
+            if offer.state != "done":
+                raise ServiceError("This issue is a released ticket: end the release instead.", 409)
+        else:
+            issue.pull = {**{k: v for k, v in (issue.pull or {}).items() if k != "collab"}, "untied": True}  # not linked by itself again
     for attachment in await files(session, issue.id):
         if attachment.task_id == issue.task_id:
             attachment.task_id = None
@@ -1293,6 +1330,8 @@ async def pending_pushes(session: AsyncSession, now: datetime | None = None) -> 
 
 async def push(session: AsyncSession, event: IssueEvent, issue: Issue, source: IssueSource, gh: GitHub, now: datetime) -> None:
     """One outbox event to GitHub. Raises GitHubError (the caller counts the try)."""
+    from . import collab
+
     number = issue.number or issue.external_id
     if event.kind == "comment":
         answer = await gh.comment(source.repo, number, str(event.data.get("body") or ""))
@@ -1314,6 +1353,8 @@ async def push(session: AsyncSession, event: IssueEvent, issue: Issue, source: I
             await session.commit()
             publish(issue.project_id)
             return
+    elif event.kind in collab.EVENTS:
+        await collab.push(session, event, issue, source, gh, now)
     elif event.kind == "close" and not await _push_close(session, event, issue, source, gh, now):
         return
     event.done_at, event.error = now, ""
@@ -1322,11 +1363,15 @@ async def push(session: AsyncSession, event: IssueEvent, issue: Issue, source: I
 
 
 async def push_failed(session: AsyncSession, event_id: int, error: Exception) -> None:
+    from . import collab
+
     await session.rollback()
     event = await session.get(IssueEvent, event_id)
     if event is None:
         return
     event.tries += 1
+    if event.kind in collab.EVENTS and getattr(error, "status", None) in collab.FINAL:
+        event.tries = MAX_TRIES  # GitHub's no (a missing right): shown on the ticket, not asked again
     event.error = str(error)[:300] or type(error).__name__
     if event.kind == "status" and event.tries == 1 and (issue := await session.get(Issue, event.issue_id)) is not None:
         await _status_failed(session, event, issue, event.error)
@@ -1342,15 +1387,21 @@ async def push_failed(session: AsyncSession, event_id: int, error: Exception) ->
 async def follow_tickets(session: AsyncSession) -> int:
     """Linked tickets whose status changed: the source hears it, with a template reply if the project wants one;
     and PlainBoard becomes the assignee once an agent works on it (if wanted). Returns how many changed."""
+    from . import collab
+
     rows = (await session.execute(select(Issue, Task).join(Task, Task.id == Issue.task_id).where(Issue.task_id.is_not(None)))).all()
     changed = await issue_links.tickets_gone(session)
     projects: dict[int, tuple[Project, dict[str, Any]]] = {}
     linked = set(await session.scalars(select(IssueSource.id).where(IssueSource.kind == LINKED)))
+    published = await collab.issue_ids(session)
     for issue, task in rows:
         if issue.source_id in linked:
             if task.status != issue.task_status:
                 await issue_links.follow(session, issue, task)
                 changed += 1
+            continue
+        if issue.id in published:  # collab.follow says and closes what is needed there
+            issue.task_status = task.status
             continue
         if issue.project_id not in projects:
             project = await session.get(Project, issue.project_id)
@@ -1402,6 +1453,14 @@ HOW_PULLS = (
 )
 
 
+HOW_RELEASED = "get_issue to read; reply_issue answers there, issue_to_ticket takes one over, then have it finished and landed."
+
+
+def for_release(issue: Issue) -> bool:
+    """A pull request of a ticket released for others (services/collab.py): only there the manager may write."""
+    return bool((issue.pull or {}).get("collab"))
+
+
 def done_notice(issue: Issue) -> bool:
     """An issue or pull request whose linked ticket is done, its manager not told yet (#266)."""
     return DONE_NEWS in ((issue.pull or {}).get("news") or [])
@@ -1421,6 +1480,16 @@ def note(issues: list[Issue], items: list[tuple[IssueComment, Issue]], tickets: 
     issues = [i for i in issues if i.kind != "pull" and not done_notice(i)]
     items = [(c, i) for c, i in items if i.kind != "pull"]
     out = []
+    handed = {i.id: i for i in [*pulls, *(i for _, i in pull_items)] if for_release(i)}
+    if handed:
+        lines = []
+        for i in list(handed.values())[:10]:
+            said = sum(1 for _, other in pull_items if other.id == i.id)
+            news_of = [*_pull_news(i), *([f"{said} new comments (copied to the ticket)"] if said else [])]
+            lines.append(f"- {i.id} #{i.number} {truncate(i.title, 100)} (ticket #{tickets.get(i.task_id or 0, '?')}): {', '.join(news_of) or 'changed'}")
+        out.append("Pull requests of released tickets:\n" + "\n".join(lines) + f"\n{HOW_RELEASED}")
+        pulls = [i for i in pulls if i.id not in handed]
+        pull_items = [(c, i) for c, i in pull_items if i.id not in handed]
     if issues or items:
         out.append("Issues: " + _bundle(issues, items, tickets) + f"\n{HOW}")
     if done:

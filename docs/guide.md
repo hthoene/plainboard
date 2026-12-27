@@ -941,6 +941,37 @@ turn, or keep the default wake-ups. This affects future notification bundles. It
 messages, explicit pull request takeovers and permissions unchanged. The queue works without a
 manager turn.
 
+### Releasing tickets for others on GitHub
+
+With **Collaborate**, the manager can release a ticket the team has not started as a GitHub issue, so that
+somebody outside can take it over. It is off by default. An owner turns it on per project and chooses the
+GitHub source, who publishes (a person releases each issue first, which is the default, or the manager does it
+himself) and after how many days without a sign of life a ticket is free again (14 by default). The source's
+pull requests are read from then on, since that is how the results come back.
+
+The manager writes a title and a text of their own for outsiders. The ticket's text, comments, reports and files
+are never sent. PlainBoard refuses a text, also a later answer of the manager, that holds a secret's value, an
+e-mail address, an IP address, PlainBoard's own address, a path of the installation or an internal ticket number.
+Tickets whose title or label says they are about security can't be released. This check can't recognize names of
+people or customers, so read a proposal before you publish it.
+
+1. Whoever comments `/take` on the issue first gets it: PlainBoard assigns them. Somebody a maintainer assigns
+   on GitHub counts too.
+2. While somebody has it, the team doesn't work on the ticket. If the team starts first, the issue says so.
+3. The person's pull request that mentions the issue is linked to the ticket. Another person's pull request
+   counts once you or the manager link it to the ticket. The manager reviews it, may say there what is missing,
+   and takes it over. He writes in no other pull requests.
+4. Once the ticket is done or the pull request is merged, ticket and issue are closed.
+5. Without a comment or activity on the pull request for the set number of days, the ticket is free again. An open
+   pull request that waits for an answer never counts as silence; a draft does.
+
+You can make a ticket free again, take it back for the team, or end the release, which closes the issue as not
+planned. Turning Collaborate off stops everything PlainBoard does there on its own; released issues stay open on
+GitHub, and a ticket somebody has stays locked until you take it back.
+
+The source's GitHub token needs **Issues: write** and push access to the repository: without push access GitHub ignores
+assignees. What GitHub refuses is shown on the release with the missing right.
+
 ### Linked projects
 
 If one project builds on another in the same PlainBoard, an owner of both can link them under **Project

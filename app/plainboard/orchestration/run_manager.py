@@ -75,6 +75,7 @@ from ..services import decisions as decision_service
 from ..services import docs as docs_service
 from ..services import docs_proposals
 from ..services import ideas as idea_service
+from ..services import collab
 from ..services import issue_links
 from ..services import ticket_state
 from ..services import flow_log
@@ -948,6 +949,7 @@ class RunManager:
         """Give a ticket to the project manager, who plans and delegates it. ``author``: who did, where
         several people work in the project (as for ``decision_answered`` and ``user_action_done``)."""
         self.require_runner()
+        await collab.check_free(s, task)  # somebody on GitHub has it
         manager = await agent_service.get_manager(s, task.project_id)
         busy = await s.scalar(
             select(Run.id).where(Run.agent_id == manager.id, Run.task_id == task.id, Run.trigger == RunTrigger.TICKET, Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)))
@@ -978,6 +980,8 @@ class RunManager:
         """``source``: who ordered it when no agent did (e.g. "PlainBoard"); else the user or PlainBoard's landing."""
         if task is not None and task.project_id != target.project_id:
             raise ServiceError("Ticket belongs to another project")
+        if task is not None:
+            await collab.check_free(s, task)
         # The ticket waits in To Do until the assignment's first turn starts (_prepare moves it on).
         if task is not None and task.status in (TaskStatus.BACKLOG, TaskStatus.REVIEW):
             await board_service.update_task(s, task, TaskUpdate(status="todo"))
@@ -993,6 +997,8 @@ class RunManager:
             landing_id=landing_id,
             train_id=train_id,
         )
+        if task is not None:
+            await collab.starting(s, task)  # from here on nobody on GitHub can take it
         s.add(assignment)
         await s.commit()
         from_name = caller.name if caller else source or ("PlainBoard" if landing_id or train_id else "the user")
@@ -2940,6 +2946,8 @@ async def _features(s: AsyncSession, project: Project) -> frozenset[str]:
         found.add(registry.DOCS)
     if await issue_links.linked(s, project.id):
         found.add(registry.LINKS)
+    if await collab.enabled(s, project):
+        found.add(registry.COLLAB)
     return frozenset(found)
 
 

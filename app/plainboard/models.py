@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import JSON, BigInteger, Boolean, Column, Computed, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Table, Text, UniqueConstraint, cast, false, true
+from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 from sqlalchemy.types import UserDefinedType
@@ -260,6 +261,8 @@ class Project(Timestamps, Base):
     # Issues (#252, services/issues.py): what PlainBoard may do on its own about them (auto replies, assignee, the
     # manager writing outside). None: the defaults, all off.
     issue_settings: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # Tickets released for outside people (#326, services/collab.py): enabled, publish, days. None: off.
+    collab_settings: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # Building on build servers (#299, services/builds.settings_of). None: the defaults, off.
     build_settings: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # Whether its manager has to hear that no build server is left (orchestration/build_watch.py): the last usable ones
@@ -554,6 +557,7 @@ class IssueSource(Timestamps, Base):
     gone_checked_at: Mapped[datetime | None] = mapped_column(DateTime)  # github: last look for issues deleted there (#260)
     # issues a person removed from PlainBoard: external id -> its GitHub update time then (read again once it changes)
     removed: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    collab: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # github: released tickets are published here (services/collab.py)
 
 
 class Issue(Timestamps, Base):
@@ -616,12 +620,51 @@ class IssueEvent(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     source_id: Mapped[int] = mapped_column(ForeignKey("issue_sources.id", ondelete="CASCADE"), index=True)
     issue_id: Mapped[int] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # comment | ticket | assigned | state | status (GitHub's issue status, #269) | close (#296)
+    kind: Mapped[str] = mapped_column(String(20))  # comment | ticket | assigned | state | status (GitHub's issue status, #269) | close (#296) | take | untake | finish (services/collab.py)
     data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     done_at: Mapped[datetime | None] = mapped_column(DateTime)
     tries: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(String(300), default="")
+
+
+COLLAB_ACTIVE = ("proposed", "publishing", "open", "taken", "taken_over", "started")
+
+
+class CollabOffer(Timestamps, Base):
+    """A ticket released for outside people as a GitHub issue (services/collab.py), with its public text: the only
+    thing of the ticket that is ever written there."""
+
+    __tablename__ = "collab_offers"
+    __table_args__ = (
+        Index(
+            "uq_collab_offers_task_id_active", "task_id", unique=True,
+            sqlite_where=sql_text(f"state IN {COLLAB_ACTIVE}"), postgresql_where=sql_text(f"state IN {COLLAB_ACTIVE}"),
+        ),
+    )  # fmt: skip
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"), index=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("issue_sources.id", ondelete="SET NULL"), index=True)
+    issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="SET NULL"), index=True)  # the published one
+    # proposed: waits for a person; publishing: GitHub is asked; open: anybody may take it; taken: ``taker`` works on
+    # it, the team does not; taken_over: the team finishes the taker's pull request; started: the team does it itself;
+    # done | rejected | ended (the release is over, the ticket is the team's again)
+    state: Mapped[str] = mapped_column(String(20), default="proposed")
+    title: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, default="")
+    token: Mapped[str] = mapped_column(String(40), default="")  # in the published text: finds the issue if GitHub's answer got lost
+    author: Mapped[str] = mapped_column(String(200), default="")  # who wrote it
+    decided_by: Mapped[str] = mapped_column(String(200), default="")  # the person who published, rejected or ended it
+    note: Mapped[str] = mapped_column(String(500), default="")  # why it was rejected or ended
+    error: Mapped[str] = mapped_column(String(500), default="")  # why GitHub did not take it
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)  # its state
+    taker: Mapped[str] = mapped_column(String(200), default="")  # the GitHub account that has or had it
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime)
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime)  # GitHub shows the taker as assignee (GitHub's time)
+    last_comment_id: Mapped[int] = mapped_column(Integer, default=0)  # comments up to here were looked at for the command
+    told: Mapped[list[str]] = mapped_column(JSON, default=list)  # who heard that somebody else has it
 
 
 class IssueReport(Timestamps, Base):

@@ -19,6 +19,7 @@ which is never shown again: only whether one is set and its account), issues and
 of them, replies, closing a linked project's, taking a pull request over (its manager is told and woken) and the project's settings.
 Linked projects (#293, services/issue_links.py): the links and what this project reported to them,
 and the questions of the managers (#294, services/link_questions.py), only to read.
+Tickets released for others on GitHub (#326, services/collab.py): the settings, the manager's proposals and what a person does with a release.
 """
 
 from __future__ import annotations
@@ -29,14 +30,15 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
-from ..models import Issue, IssueComment, IssueReport, IssueSource, LinkQuestion, Task
+from ..models import CollabOffer, Issue, IssueComment, IssueReport, IssueSource, LinkQuestion, Task
 from ..schemas import (
     AttachmentOut, IssueAttentionIn, IssueCloseIn, IssueCommentOut, IssueDetail, IssueIdsIn, IssueLinkCandidate, IssueLinkIn, IssueLinkOut, IssueLinkPatch, IssueLinksOut, IssueOut,
     IssueQuestionDetail, IssueQuestionMessage, IssueQuestionOut, IssueQuestionPage,
     IssueReportCommentOut, IssueReportDetail, IssueReportOut, IssueReportPage, IssuePage, IssueReplyIn, IssueSettingsIn, IssueSettingsOut, IssueSourceIn, IssueSourceOut,
-    IssueGithubStatus, IssuePull, IssueSourcePatch, IssueTicketIn, TaskOut,
+    CollabEdit, CollabOut, CollabPage, CollabReject, CollabSettingsIn, CollabSettingsOut, IssueGithubStatus, IssuePull, IssueSourcePatch, IssueTicketIn, TaskOut,
 )  # fmt: skip
 from ..services import board as board_service
+from ..services import collab
 from ..services import issue_links
 from ..services import issues as issue_service
 from ..services import link_questions
@@ -45,6 +47,7 @@ from ..services import projects as project_service
 from ..services.errors import ServiceError
 from .deps import Runs, Session, Who
 from .docs_public import _origin
+from .signals import note_origin
 
 router = APIRouter(prefix="/api", tags=["issues"])
 
@@ -451,3 +454,70 @@ async def put_settings(project_id: int, body: IssueSettingsIn, session: Session)
             changes[group] = value.model_dump(exclude_none=True)
     return IssueSettingsOut(**await issue_service.update_settings(session, await project_service.get(session, project_id), changes))
 
+
+
+# --- tickets released for others on GitHub (#326) ---------------------------------------------------------------------
+
+
+@router.get("/projects/{project_id}/collab-settings", response_model=CollabSettingsOut)
+async def get_collab_settings(project_id: int, session: Session) -> CollabSettingsOut:
+    return CollabSettingsOut(**await collab.settings_out(session, await project_service.get(session, project_id)))
+
+
+@router.put("/projects/{project_id}/collab-settings", response_model=CollabSettingsOut)
+async def put_collab_settings(project_id: int, body: CollabSettingsIn, request: Request, session: Session) -> CollabSettingsOut:
+    await note_origin(session, request)  # never in a published text
+    return CollabSettingsOut(**await collab.update_settings(session, await project_service.get(session, project_id), body.model_dump(exclude_none=True)))
+
+
+@router.get("/projects/{project_id}/collab", response_model=CollabPage)
+async def list_collab(project_id: int, session: Session, filter: str = Query(default="active", pattern="^(active|all)$")) -> CollabPage:
+    project = await project_service.get(session, project_id)
+    items = await collab.listing(session, project_id, filter)
+    outs = await collab.outs(session, items)
+    return CollabPage(
+        enabled=await collab.enabled(session, project), waiting=await collab.waiting(session, project_id), footer=collab.footer(collab.settings(project)["days"]).strip(),
+        items=[CollabOut(**outs[o.id]) for o in items],
+    )  # fmt: skip
+
+
+async def _collab_out(session, offer: CollabOffer) -> CollabOut:  # noqa: ANN001
+    return CollabOut(**(await collab.outs(session, [offer]))[offer.id])
+
+
+@router.patch("/projects/{project_id}/collab/{offer_id}", response_model=CollabOut)
+async def edit_collab(project_id: int, offer_id: int, body: CollabEdit, session: Session) -> CollabOut:
+    offer = await collab.edit(session, await project_service.get(session, project_id), await collab.get(session, project_id, offer_id), body.title, body.body)
+    return await _collab_out(session, offer)
+
+
+@router.post("/projects/{project_id}/collab/{offer_id}/publish", response_model=CollabOut)
+async def publish_collab(project_id: int, offer_id: int, request: Request, session: Session, who: Who, body: CollabEdit | None = None) -> CollabOut:
+    """With a title or text: changed first."""
+    project, offer = await project_service.get(session, project_id), await collab.get(session, project_id, offer_id)
+    if body is not None and (body.title is not None or body.body is not None):
+        offer = await collab.edit(session, project, offer, body.title, body.body)
+    return await _collab_out(session, await collab.publish(session, project, offer, by=who.name, transport=request.app.state.issues.transport))
+
+
+@router.post("/projects/{project_id}/collab/{offer_id}/reject", response_model=CollabOut)
+async def reject_collab(project_id: int, offer_id: int, body: CollabReject, session: Session, who: Who) -> CollabOut:
+    return await _collab_out(session, await collab.reject(session, await collab.get(session, project_id, offer_id), who.name, body.reason))
+
+
+@router.post("/projects/{project_id}/collab/{offer_id}/free", response_model=CollabOut)
+async def free_collab(project_id: int, offer_id: int, session: Session, who: Who) -> CollabOut:
+    """Taken from who has it: others can take it again."""
+    return await _collab_out(session, await collab.free(session, await collab.get(session, project_id, offer_id), who.name))
+
+
+@router.post("/projects/{project_id}/collab/{offer_id}/take-back", response_model=CollabOut)
+async def take_back_collab(project_id: int, offer_id: int, session: Session, who: Who) -> CollabOut:
+    """The team's ticket again; the issue stays open and says so."""
+    return await _collab_out(session, await collab.take_back(session, await collab.get(session, project_id, offer_id), who.name))
+
+
+@router.post("/projects/{project_id}/collab/{offer_id}/end", response_model=CollabOut)
+async def end_collab(project_id: int, offer_id: int, session: Session, who: Who) -> CollabOut:
+    """The release is over: its issue is closed as not planned."""
+    return await _collab_out(session, await collab.end(session, await collab.get(session, project_id, offer_id), who.name))

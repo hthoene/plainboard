@@ -30,6 +30,7 @@ from ..models import Agent, Assignment, AssignmentStatus, Conversation, Message,
 from ..schemas import MessageOut
 from ..services import agents as agent_service
 from ..services import builds as build_service
+from ..services import collab
 from ..services import issue_links
 from ..services import mentions as mention_service
 from ..services import notes as notes_service
@@ -191,6 +192,7 @@ class ContextManager:
         repos_by_agent = {a.id: [r.name for r in repo_service.accessible(a, project_repos)] for a in team} if project_repos else None
         secrets = [(s.name, s.description) for s in await permissions.secrets(session, project)]
         linked = [x.project.name for x in await issue_links.links(session, project.id)] if agent.is_manager else None
+        release = collab.settings(project)["publish"] if agent.is_manager and await collab.enabled(session, project) else ""
         people = [(u.username, u.name) for u in await mention_service.people(session, project.id)]
         # The task list is volatile, so it never enters the (cached) system prompt: it goes into the turn,
         # and within a session only when it changed since the agent last saw it.
@@ -213,6 +215,7 @@ class ContextManager:
                 own_notes=own_notes,
                 people=people,
                 linked=linked,
+                release=release,
                 builds=build_service.enabled(project) and self.runners.builds_command(project.id),
             )
 

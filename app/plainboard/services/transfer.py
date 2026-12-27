@@ -97,6 +97,7 @@ TABLES: tuple[Table, ...] = (
     Table("issues", refs={"source_id": "issue_sources", "task_id": "tasks"}),
     Table("issue_comments", ("issue_id", "issues"), {"issue_id": "issues"}),
     Table("issue_events", refs={"source_id": "issue_sources", "issue_id": "issues"}),
+    Table("collab_offers", refs={"task_id": "tasks", "source_id": "issue_sources", "issue_id": "issues"}),
     Table("issue_reports", refs={"source_id": "issue_sources", "issue_id": "issues", "task_id": "tasks"}),
     Table("issue_report_comments", ("report_id", "issue_reports"), {"report_id": "issue_reports"}),
     Table("link_questions", refs={"source_id": "issue_sources", "peer_id": "link_questions", "task_id": "tasks"}, reset={"news": ""}),  # #294

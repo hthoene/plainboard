@@ -17,8 +17,9 @@ MAX_PAGES = 10  # 1000 issues or comments per poll; the rest come with the next 
 
 
 class GitHubError(Exception):
-    def __init__(self, message: str, retry_at: datetime | None = None):
+    def __init__(self, message: str, retry_at: datetime | None = None, status: int | None = None):
         super().__init__(message)
+        self.status = status  # what GitHub answered; None: not reached, or its rate limit
         self.retry_at = retry_at  # GitHub's rate limit: not before then
 
 
@@ -77,7 +78,7 @@ class GitHub:
             except ValueError:
                 pass
             hint = " (the token may not read or write this repository's issues)" if resp.status_code in (401, 403, 404) else ""
-            raise GitHubError(f"{self.name} answered {resp.status_code}{': ' + message[:200] if message else ''}{hint}")
+            raise GitHubError(f"{self.name} answered {resp.status_code}{': ' + message[:200] if message else ''}{hint}", status=resp.status_code)
         return resp
 
     async def pages(self, url: str, params: dict[str, Any], etag: str = "") -> Page:
@@ -147,6 +148,19 @@ class GitHub:
 
     async def assign(self, repo: str, number: str, login: str) -> None:
         await self._send("POST", f"/repos/{repo}/issues/{number}/assignees", json={"assignees": [login]})
+
+    # Released tickets (services/collab.py)
+
+    async def create_issue(self, repo: str, title: str, body: str) -> dict[str, Any]:
+        return dict((await self._send("POST", f"/repos/{repo}/issues", json={"title": title, "body": body})).json())
+
+    async def set_assigned(self, repo: str, number: str, login: str, on: bool) -> dict[str, Any]:
+        """The issue afterwards: without push access GitHub ignores an assignee silently, so the caller looks."""
+        return dict((await self._send("POST" if on else "DELETE", f"/repos/{repo}/issues/{number}/assignees", json={"assignees": [login]})).json())
+
+    async def assignable(self, repo: str, number: str, login: str) -> bool:
+        """Write access, the organization's members and everybody who commented on the issue."""
+        return (await self._send("GET", f"/repos/{repo}/issues/{number}/assignees/{login}", ok=(404,))).status_code == 204
 
     async def close(self, repo: str, number: str, reason: str = "completed", *, pull: bool = False) -> dict[str, Any]:
         """Close an issue (with its reason) or a pull request (unmerged; it has no reason)."""

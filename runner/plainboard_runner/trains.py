@@ -13,12 +13,12 @@ import shutil
 import time
 from pathlib import Path
 
-from plainboard_protocol import CheckResult, Credentials, SecretFinding, SecretScanSpec, GitCommit, GitLogResult, GitLogSpec, GitPresentResult, GitPresentSpec, GitTag, GitTagsResult, GitTagsSpec, JobSpec, JobState, RepoSpec, TidyBranch, TidyResult, TidySpec, TrainCheckSpec, TrainLandSpec, TrainResult, TrainSpec
+from plainboard_protocol import CheckResult, Credentials, SecretFinding, SecretScanSpec, GitCommit, GitLogResult, GitLogSpec, GitPresentResult, GitPresentSpec, GitTag, GitTagsResult, GitTagsSpec, JobSpec, JobState, RepoSpec, TidyBranch, TidyResult, TidySpec, TrainCheckSpec, TrainLandSpec, TrainResult, TrainSpec, sign_in
 
 from plainboard_protocol.secret_findings import on_remote
 
 from . import deletions, jobs, secret_scan
-from .workspace import WorkspaceError, config_args, git_env, run_cmd
+from .workspace import WorkspaceError, _no_secrets, config_args, git_env, git_problem, run_cmd
 
 log = logging.getLogger(__name__)
 
@@ -79,9 +79,16 @@ class Git:
         self.env = git_env(credentials)
         self.config = config_args(remote, credentials)
         self.cwd = cwd
+        self.remote, self.credentials = remote, credentials
 
     async def __call__(self, *args: str, timeout: float = 600) -> str:
-        return await run_cmd(["git", *self.config, *args], cwd=self.cwd, env=self.env, timeout=timeout)
+        try:
+            return await run_cmd(["git", *self.config, *args], cwd=self.cwd, env=self.env, timeout=timeout)
+        except WorkspaceError as exc:
+            describe = git_problem if sign_in.FAILED.search(str(exc)) else _no_secrets
+            error = WorkspaceError(describe(str(exc), self.remote, self.credentials))
+            error.code = exc.code
+            raise error from None
 
     def writing_to(self, objects: Path) -> Git:
         """The same clone, but new objects go to that folder instead of the clone."""

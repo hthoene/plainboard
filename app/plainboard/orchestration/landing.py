@@ -341,7 +341,7 @@ class LandingWatcher:
                     await flow_log.record(s, project.id, "train.unreadable", train_id=train.id, what=truncate(str(exc), 300))
                     await self._tell_manager(
                         s, r,
-                        f"The train of {repo.name} cannot be read from the git host ({truncate(str(exc), 200)}), so nothing of {repo.name} lands until it can.{permissions.github_hint(r.credentials)} "
+                        f"The train of {repo.name} cannot be read from the git host ({truncate(str(exc), 600)}), so nothing of {repo.name} lands until it can.{permissions.access_hint(r.credentials, repo, str(exc))} "
                         "Most likely the access token may not read checks or pull requests. Tell the user; or set a check command for this repository "
                         "(update_repository), which needs no checks of the host.",
                     )
@@ -1139,7 +1139,7 @@ class LandingWatcher:
             await self._tell_manager(
                 s, r,
                 f"The checks of {train.base} in {r.repo.name} cannot be read from GitHub ({truncate(str(exc), 200)}). PlainBoard goes on landing without their "
-                f"result, so nobody is told when {train.base} breaks.{permissions.github_hint(r.credentials)} "
+                f"result, so nobody is told when {train.base} breaks.{permissions.access_hint(r.credentials, r.repo, str(exc))} "
                 "Most likely the GitHub token used for this repository lacks a read permission: with a fine-grained token, read access to Actions and to Commit statuses. Tell the user; or set a check command for this repository (update_repository), which needs no checks of GitHub.",
             )
         return True

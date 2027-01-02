@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
 import signal
 import shutil
 import tempfile
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from plainboard_protocol import SCRATCH, Credentials, FolderMove, RepoSpec, WorkspaceSpec
+from plainboard_protocol import SCRATCH, Credentials, FolderMove, RepoSpec, WorkspaceSpec, sign_in
 
 from . import push_check
 from .config import WORKSPACES_ROOT
@@ -169,10 +170,17 @@ def repo_config(repo: RepoSpec, creds: Credentials | None = None) -> dict[str, s
 
 
 def _no_secrets(text: str, repo: RepoSpec, creds: Credentials | None = None) -> str:
-    """Error texts quote the command line, which carries the token's header."""
-    for value in repo_config(repo, creds).values():
-        text = text.replace(value, "[access]")
-    return text
+    """Error texts quote the command line, which carries the token's header, and may quote an address with a password in it."""
+    for value in (*repo_config(repo, creds).values(), repo.token):
+        if value:
+            text = text.replace(value, "[access]")
+    return re.sub(r"(https?://)[^/@\s']+@", r"\1", text)
+
+
+def git_problem(error: str, repo: RepoSpec, creds: Credentials | None = None) -> str:
+    """The end of a git error without secrets; where git could not sign in, with where the access is entered."""
+    text = _no_secrets(error, repo, creds)
+    return text[-300:] + sign_in.hint(text, bool(repo.token or repo.ssh_key))
 
 
 def config_args(repo: RepoSpec, creds: Credentials | None = None) -> list[str]:
@@ -281,7 +289,7 @@ async def _update_clone(repo: RepoSpec, target: Path, env: dict[str, str], *, sh
         await _sync_auth(target, repo, env, creds)
         await run_cmd(["git", "fetch", "--all", "--prune"], cwd=target, env=env, timeout=FETCH_TIMEOUT_SECONDS)
     except WorkspaceError as exc:
-        return f"Could not update '{name}', it may be out of date: {str(exc)[-300:]}"
+        return f"Could not update '{name}', it may be out of date: {git_problem(str(exc), repo, creds)}"
     if shared:  # the user's own folder: only refresh the remote branches
         return None
     try:
@@ -423,7 +431,7 @@ async def prepare_workspace(spec: WorkspaceSpec, creds: Credentials, say: Say = 
             await run_cmd(args, cwd=None, env=git_env(creds))
             await _sync_auth(target, repo, git_env(creds), creds)
         except WorkspaceError as exc:
-            problems.append(f"Could not clone '{repo.name}' ({repo.url}): {_no_secrets(str(exc), repo, creds)[-300:]}")
+            problems.append(f"Could not clone '{repo.name}' ({_no_secrets(repo.url, repo, creds)}): {git_problem(str(exc), repo, creds)}")
         except asyncio.CancelledError:  # stopped half way: the next turn would take what is there for a clone
             shutil.rmtree(target, ignore_errors=True)
             raise

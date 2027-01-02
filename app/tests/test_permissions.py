@@ -194,3 +194,21 @@ def test_a_persons_projects_get_the_installations_secrets_and_github_token_only_
     wait_for(lambda: idle(client, project["id"]))
     spec = runner.specs[-1]
     assert spec.credentials.secrets["CRATES_API_KEY"] == "global-crates" and spec.credentials.github_token == "ghp_installation"
+
+
+def test_access_hint_fits_the_repository():
+    from plainboard_protocol import Credentials, sign_in
+
+    from plainboard.models import Repository
+    from plainboard.services.permissions import NO_GITHUB_TOKEN, access_hint
+
+    refused = "fatal: could not read Username for 'https://host': terminal prompts disabled"
+    none, token = Credentials(), Credentials(github_token="tok")
+    github = Repository(url="https://github.com/acme/api.git", auth="default")
+    assert access_hint(none, github, "timeout") == f" {NO_GITHUB_TOKEN}" and access_hint(token, github, refused) == ""
+    gitlab = Repository(url="https://gitlab.com/acme/api.git", auth="default")
+    assert access_hint(none, gitlab, refused) == f" {sign_in.NO_ACCESS}"
+    assert access_hint(none, gitlab, "Could not resolve host: gitlab.com") == ""
+    assert access_hint(none, gitlab, f"{refused} {sign_in.NO_ACCESS}") == ""  # the runner said it
+    for url in (gitlab.url, github.url):
+        assert access_hint(none, Repository(url=url, auth="token"), refused) == f" {sign_in.REFUSED}"

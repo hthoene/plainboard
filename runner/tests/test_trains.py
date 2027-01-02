@@ -511,3 +511,55 @@ async def test_a_clone_knows_when_a_train_was_put_into_it_and_reading_its_histor
     assert trains.last_checkout(clone) == 1000
     await trains.assemble(spec(remote, ["feat-a"]))
     assert trains.last_checkout(clone) > 1000
+
+
+async def test_a_failed_sign_in_names_where_the_access_is_entered(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    from plainboard_protocol import WorkspaceSpec, sign_in
+
+    from plainboard_runner import workspace
+
+    class Private(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="git"')
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(workspace, "WORKSPACES_ROOT", tmp_path)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # no credential helper of this machine
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Private)
+    Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/acme/api.git"
+    clone = tmp_path / "update" / "api"
+    clone.mkdir(parents=True)
+    git(clone, "init", "-q")
+    git(clone, "remote", "add", "origin", url)
+
+    async def problem(folder: str, address: str = url, **access) -> str:
+        repo = RepoSpec(name="api", url=address, **access)
+        _, (said,) = await workspace.prepare_workspace(WorkspaceSpec(path=str(tmp_path / folder), repos=[repo]), Credentials(secrets={"GITLAB_TOKEN": "x"}))
+        return said
+
+    try:
+        (header,) = workspace.repo_config(RepoSpec(name="api", url=url, token="s3cret-token")).values()
+        for folder, start in (("update", "Could not update 'api'"), ("new", "Could not clone 'api'")):
+            said = await problem(folder)
+            assert said.startswith(start) and "could not read Username" in said and said.endswith(sign_in.NO_ACCESS)
+            said = await problem(folder, token="s3cret-token")
+            assert said.startswith(start) and said.endswith(sign_in.REFUSED)
+            assert "s3cret-token" not in said and header.split()[-1] not in said
+        for access, text in (({}, sign_in.NO_ACCESS), ({"token": "s3cret-token"}, sign_in.REFUSED)):
+            with pytest.raises(WorkspaceError) as failed:
+                await trains.branch_head(Credentials(), RepoSpec(name="api", url=url, **access), "main")
+            assert str(failed.value).endswith(text) and len(str(failed.value)) < 580  # the app keeps 600
+        assert "pa55" not in await problem("new", url.replace("http://", "http://me:pa55@"))
+    finally:
+        server.shutdown()
+        server.server_close()
+    for folder in ("update", "new"):  # the host is away: nothing about access
+        assert sign_in.WHERE not in await problem(folder, token="s3cret-token")

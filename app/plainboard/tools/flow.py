@@ -156,7 +156,7 @@ async def merge_when_green(ctx: ToolContext, args: MergeWhenGreenArgs) -> str:
     try:
         head = await ctx.runs.runners.of(ctx.project.id).branch_head(credentials, landing_service.remote(repo), branch)
     except RunnerError as exc:
-        raise ToolError(f"Could not reach {repo.name}: {str(exc)[:300]}{permissions.github_hint(credentials)}") from exc
+        raise ToolError(f"Could not reach {repo.name}: {str(exc)[:600]}{permissions.access_hint(credentials, repo, str(exc))}") from exc
     if head is None:
         raise ToolError(f"Branch {branch} is not on the remote of {repo.name}: push it first, then hand it over.")
     try:

@@ -24,12 +24,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from plainboard_protocol import Credentials
+from plainboard_protocol import Credentials, sign_in
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Account, Project, ProjectMember, ProjectRole, Runner, Secret, User
+from ..models import Account, Project, ProjectMember, ProjectRole, Repository, Runner, Secret, User
 from ..security import decrypt
+from . import landings as landing_service
 from . import secrets as secret_service
 from . import settings as settings_service
 from .errors import NotFound, ServiceError
@@ -210,9 +211,12 @@ def without_secrets(credentials: Credentials) -> Credentials:
     return credentials.model_copy(update={"secrets": {}, "guarded": {}})
 
 
-def github_hint(credentials: Credentials) -> str:
-    """Said where git or GitHub work of a project failed that has no GitHub token to use."""
-    return "" if credentials.github_token else f" {NO_GITHUB_TOKEN}"
+def access_hint(credentials: Credentials, repo: Repository, error: str) -> str:
+    """Said where git or GitHub work on a repository failed: on GitHub with the general access, that there is no
+    token to use; elsewhere, if git could not sign in, where the repository's access is entered."""
+    if landing_service.github_slug(repo):
+        return "" if credentials.github_token else f" {NO_GITHUB_TOKEN}"
+    return sign_in.hint(error, repo.auth != "default")
 
 
 async def max_parallel(session: AsyncSession, project: Project) -> int | None:

@@ -10,9 +10,18 @@ export function formatCost(usd: number): string {
 }
 
 export function formatBytes(n: number): string {
-  if (n >= 1024 ** 4) return `${(n / 1024 ** 4).toFixed(1)} TB`;
-  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
-  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (
+    n >= 1024 ** 4 ||
+    (Number.isInteger(n) && n >= 1024 ** 3 && Number((n / 1024 ** 3).toFixed(1)) >= 1024)
+  ) return `${(n / 1024 ** 4).toFixed(1)} TB`;
+  if (
+    n >= 1024 ** 3 ||
+    (Number.isInteger(n) && n >= 1024 * 1024 && Number((n / 1024 / 1024).toFixed(1)) >= 1024)
+  ) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (
+    n >= 1024 * 1024 ||
+    (Number.isInteger(n) && n >= 1024 && Math.round(n / 1024) >= 1024)
+  ) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   if (n >= 1024) return `${Math.round(n / 1024)} KB`;
   return `${n} B`;
 }
